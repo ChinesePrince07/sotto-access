@@ -74,6 +74,8 @@ class OrganisationConnectionsIT {
                 var service = app.getBean(OrganisationConnections.class);
                 var db = app.getBean(JdbcTemplate.class);
                 db.execute("ALTER TABLE organisation_connections DROP CONSTRAINT lost_confirmation");
+                // Restore the earlier staged snapshot while Sotto still has the confirmed receipt.
+                db.update("UPDATE connection_attempts SET verified = false WHERE attempt_id = ?", rotation.id());
                 service.retryPending();
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(ACTIVE);
                 assertThat(service.resume(rotation)).isEqualTo(ACTIVE);

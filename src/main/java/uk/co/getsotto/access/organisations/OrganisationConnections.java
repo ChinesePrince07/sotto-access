@@ -73,7 +73,14 @@ public class OrganisationConnections {
         try {
             if (!stored.verified()) {
                 String token = keys.open(issuer, attempt.org(), attempt.id(), stored.secret());
-                sotto.verify(attempt.id(), token);
+                try {
+                    sotto.verify(attempt.id(), token);
+                } catch (Failure verification) {
+                    // A restored backup can predate verification even after Sotto activated the
+                    // credential. Its confirm endpoint checks the current receipt before expiry.
+                    if (verification.kind() != Kind.UNAUTHENTICATED && !ended(verification)) throw verification;
+                    sotto.confirm(attempt.id(), token);
+                }
                 db.update("UPDATE connection_attempts SET verified = true WHERE issuer = ? AND attempt_id = ?",
                         issuer, attempt.id());
                 return null;
