@@ -53,7 +53,7 @@ class OrganisationConnectionsIT {
             try (var app = start(pg, keys)) {
                 var service = app.getBean(OrganisationConnections.class);
                 var db = app.getBean(JdbcTemplate.class);
-                completeInBrowser(browser, handoff(browser, alice, org, "enable"));
+                completeInBrowser(browser, handoff(browser, alice, org, "enable"), db);
                 var first = new OrganisationConnections.Attempt(org, db.queryForObject(
                         "SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, org));
                 var second = service.stage(handoff(browser, bob, other, "enable"));
@@ -149,7 +149,7 @@ class OrganisationConnectionsIT {
         return url.getFragment().split("=", 2)[1];
     }
 
-    private static void completeInBrowser(HttpClient browser, String code) throws Exception {
+    private static void completeInBrowser(HttpClient browser, String code, JdbcTemplate db) throws Exception {
         var page = request(browser, SETUP, null);
         var csrf = CSRF.matcher(page.body());
         assertThat(csrf.find()).isTrue();
@@ -159,10 +159,21 @@ class OrganisationConnectionsIT {
         var noCsrf = post.POST(HttpRequest.BodyPublishers.ofString("code=" + encode(code))).build();
         assertThat(browser.send(noCsrf, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
         var withCsrf = post.POST(HttpRequest.BodyPublishers.ofString("code=" + encode(code) + "&_csrf=" + encode(csrf.group(1)))).build();
+        db.execute("ALTER TABLE organisation_connections ADD CONSTRAINT fail_first_commit CHECK (active_attempt IS NULL)");
         var result = browser.send(withCsrf, HttpResponse.BodyHandlers.ofString());
         assertThat(result.statusCode()).isEqualTo(303);
         URI receipt = SETUP.resolve(location(result));
         assertThat(receipt.getPath()).startsWith("/access/setup/results/");
+        var interrupted = request(browser, receipt, session);
+        assertThat(interrupted.body()).contains("Retry setup").doesNotContain(code);
+        var retryCsrf = CSRF.matcher(interrupted.body());
+        assertThat(retryCsrf.find()).isTrue();
+        db.execute("ALTER TABLE organisation_connections DROP CONSTRAINT fail_first_commit");
+        var retry = HttpRequest.newBuilder(SETUP.resolve("/access/setup/retry")).timeout(Duration.ofSeconds(10))
+                .header("Cookie", session).header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("id=" + receipt.getPath().substring(receipt.getPath().lastIndexOf('/') + 1)
+                        + "&_csrf=" + encode(retryCsrf.group(1)))).build();
+        assertThat(browser.send(retry, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(303);
         assertThat(request(browser, receipt, session).body()).contains("Sotto confirmed this setup.").doesNotContain(code);
         assertThat(request(browser, receipt, null).statusCode()).isEqualTo(404);
         var duplicate = browser.send(withCsrf, HttpResponse.BodyHandlers.ofString());
