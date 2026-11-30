@@ -5,7 +5,11 @@ import java.sql.SQLException;
 import java.util.Set;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.sotto.ConnectionApi;
@@ -20,6 +24,7 @@ public class OrganisationConnections {
     private static final Set<String> ENDED = Set.of("access_attempt_expired", "access_attempt_revoked",
             "access_attempt_superseded", "access_attempt_unavailable");
 
+    private static final Logger LOG = LoggerFactory.getLogger(OrganisationConnections.class);
     private final String issuer;
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
@@ -194,12 +199,15 @@ public class OrganisationConnections {
                 """, (rs, index) -> new Attempt(rs.getString(1), rs.getObject(2, UUID.class)), issuer);
         for (var attempt : due) {
             try {
-                resume(attempt);
-            } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException failure) {
-                // The failed transaction has rolled back. Give the other tenants in this batch a turn.
-                org.slf4j.LoggerFactory.getLogger(OrganisationConnections.class)
-                        .warn("Deferring organisation setup after a database failure for attempt {}", attempt.id());
-                defer(attempt);
+                // Commit the next retry time before taking a tenant lock or making a network call.
+                // A rollback or process exit then leaves this row behind the other due tenants.
+                int claimed = db.update("""
+                        UPDATE connection_attempts SET retry_at = now() + interval '1 minute'
+                        WHERE issuer = ? AND attempt_id = ? AND retry_at <= now()
+                        """, issuer, attempt.id());
+                if (claimed == 1) resume(attempt);
+            } catch (DataAccessException | TransactionException failure) {
+                LOG.warn("Could not recover organisation setup for attempt {}", attempt.id());
             }
         }
     }
