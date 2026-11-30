@@ -9,17 +9,19 @@ maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
-if [[ ${1:-} == --application ]]; then
+if [[ ${1:-} == --application || ${1:-} == --connections ]]; then
+    mode=$1
     shift
     sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
     features=e2e-mock-oauth
     fixture_args+=(--production-issuer)
     callback_scheme=https
     test_class=ApplicationSignInIT
+    if [[ $mode == --connections ]]; then test_class=OrganisationConnectionsIT; fi
     maven_args+=("-Dit.test=$test_class")
 fi
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -33,7 +35,7 @@ if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
     exit 2
 fi
 
-if [[ "$test_class" == ApplicationSignInIT ]]; then
+if [[ "$callback_scheme" == https ]]; then
     cmp "$access_checkout/contracts/sotto/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
 fi
 
@@ -90,6 +92,21 @@ if [[ "$callback_scheme" == https ]]; then
     maven_args+=("-Dsotto.protocol.callback-store=$access_store")
 fi
 
+server="$target_dir/debug/sotto-server"
+if [[ "$test_class" == OrganisationConnectionsIT ]]; then
+    # The pinned fixture exposes its owner lifecycle switch only in standalone check mode.
+    # Supply its normal production setup registration when it launches our test server.
+    server="$scratch_dir/connection-server"
+    cat > "$server" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+export SOTTO_ACCESS_SETUP_CALLBACK_URL="${SOTTO_ACCESS_CALLBACK_URL%/login/oauth2/code/sotto}/access/setup"
+exec "$(dirname "$0")/sotto-server" "$@"
+WRAPPER
+    ln -s "$target_dir/debug/sotto-server" "$scratch_dir/sotto-server"
+    chmod 700 "$server"
+fi
+
 for attempt in 1 2 3; do
     callback_port=$(python3 - <<'PY'
 import socket
@@ -103,7 +120,7 @@ PY
     fixture_log="$scratch_dir/fixture.log"
     : >"$fixture_log"
     "$sotto_checkout/scripts/access-protocol-fixture" \
-        "${fixture_args[@]}" --server "$target_dir/debug/sotto-server" --caddy "$caddy" \
+        "${fixture_args[@]}" --server "$server" --caddy "$caddy" \
         --callback "$callback_scheme://127.0.0.1:$callback_port/login/oauth2/code/sotto" >"$fixture_log" 2>&1 &
     fixture_pid=$!
     connection=''
