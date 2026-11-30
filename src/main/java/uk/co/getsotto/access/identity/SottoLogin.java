@@ -32,6 +32,11 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
+import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import org.springframework.security.web.authentication.preauth.PreAuthenticatedAuthenticationToken;
+import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
@@ -100,12 +105,21 @@ class SottoLogin {
                     converters.addCustomConverter(new OAuth2AccessTokenResponseHttpMessageConverter());
                 }).defaultStatusHandler(new OAuth2ErrorResponseErrorHandler()).build());
         exchange.addParametersConverter(assertions);
+        var tokens = new HttpSessionOAuth2AuthorizedClientRepository();
+        var sessions = new HttpSessionSecurityContextRepository();
         return BrowserSecurity.publicShell(http)
+                .securityContext(context -> context.securityContextRepository(sessions))
                 .addFilterBefore(new LoginBoundary(config), OAuth2AuthorizationRequestRedirectFilter.class)
-                .oauth2Login(login -> login.loginPage("/")
+                .oauth2Login(login -> login.loginPage("/").authorizedClientRepository(tokens)
                         .authorizationEndpoint(endpoint -> endpoint.authorizationRequestRepository(new LoginAttempts()))
                         .tokenEndpoint(token -> token.accessTokenResponseClient(exchange))
                         .successHandler((request, response, auth) -> {
+                            var identity = SottoIdentity.from((OidcUser) auth.getPrincipal());
+                            tokens.removeAuthorizedClient("sotto", auth, request, response);
+                            var context = SecurityContextHolder.createEmptyContext();
+                            context.setAuthentication(new PreAuthenticatedAuthenticationToken(identity, null, List.of()));
+                            SecurityContextHolder.setContext(context);
+                            sessions.saveContext(context, request, response);
                             String path = (String) request.getAttribute(LoginBoundary.RETURN_PATH);
                             response.sendRedirect(LoginBoundary.allowed(path) ? path : "/");
                         })

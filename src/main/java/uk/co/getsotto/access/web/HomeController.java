@@ -2,7 +2,7 @@ package uk.co.getsotto.access.web;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.oidc.user.OidcUser;
+import uk.co.getsotto.access.identity.SottoIdentity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,11 +16,11 @@ class HomeController {
     }
 
     @GetMapping("/")
-    String home(@AuthenticationPrincipal OidcUser user, Model model) {
+    String home(@AuthenticationPrincipal SottoIdentity user, Model model) {
         model.addAttribute("registered", registered);
         if (user != null) {
-            model.addAttribute("issuer", user.getIssuer().toString());
-            model.addAttribute("subject", user.getSubject());
+            model.addAttribute("issuer", user.issuer());
+            model.addAttribute("subject", user.userId());
         }
         return "home";
     }
