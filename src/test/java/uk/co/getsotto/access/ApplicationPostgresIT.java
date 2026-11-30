@@ -107,7 +107,7 @@ class ApplicationPostgresIT {
     @Test
     void failedMigrationPreventsStartup(@TempDir Path migrations) throws Exception {
         // PostgreSQL runs concurrent index creation outside a transaction.
-        Files.writeString(migrations.resolve("V2__broken.sql"),
+        Files.writeString(migrations.resolve("V999__broken.sql"),
                 "CREATE INDEX CONCURRENTLY broken_index ON access.missing_migration_table (id);");
         assertThatThrownBy(() -> {
             // Session-level locks let Flyway retain the failed history row.
@@ -116,12 +116,12 @@ class ApplicationPostgresIT {
                     "--spring.flyway.postgresql.transactional-lock=false")) {
                 assertThat(application.isActive()).isTrue();
             }
-        }).hasStackTraceContaining("V2__broken.sql")
+        }).hasStackTraceContaining("V999__broken.sql")
                 .hasStackTraceContaining("missing_migration_table");
 
         try (var connection = DriverManager.getConnection(databaseUrl(FAILED_MIGRATION_DATABASE), USER, PASSWORD);
                 var statement = connection.createStatement();
-                var rows = statement.executeQuery("SELECT success FROM access.flyway_schema_history WHERE version = '2'")) {
+                var rows = statement.executeQuery("SELECT success FROM access.flyway_schema_history WHERE version = '999'")) {
             assertThat(rows.next()).as("Flyway recorded the non-transactional failure").isTrue();
             assertThat(rows.getBoolean("success")).isFalse();
         }
