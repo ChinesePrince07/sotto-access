@@ -87,3 +87,15 @@ organisations through the Sotto API. The gate exercises browser setup and CSRF,
 an interrupted credential rotation, restart after a lost local confirmation
 commit, disconnect while Access is offline, and reconnect. The ordinary Maven
 build also checks encryption, key recovery, outages and durable retries.
+
+### Environment catalogue
+
+```sh
+scripts/run-protocol-gate --catalogue /path/to/pinned/sotto /path/to/caddy
+```
+
+The catalogue gate runs Access with PostgreSQL and the registered Sotto issuer.
+It creates environments in two organisations, publishes an explicit label,
+opens a shared link through sign in and changes the publisher’s role and
+membership while their session remains open. The final checks withhold labels
+when Sotto rejects the organisation credential.
