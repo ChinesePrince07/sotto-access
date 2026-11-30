@@ -143,6 +143,29 @@ class SottoClientTest {
     }
 
     @Test
+    void requiresExplicitMembershipAndGrantFactsForBackgroundChecks() throws Exception {
+        var api = new ConnectionApi(client);
+        var granted = "{\"member\":true,\"grant_present\":true}";
+        respond(200, granted, null);
+        assertThat(api.grantStatus("team", "test", "env", "alice")).isEqualTo(ConnectionApi.GrantStatus.GRANTED);
+        var request = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).send(request.capture(), any());
+        assertThat(request.getValue().uri().getPath())
+                .isEqualTo("/integrations/access/v1/orgs/team/environments/env/members/alice/grant-status");
+        respond(200, "{\"member\":true,\"grant_present\":false}", null);
+        assertThat(api.grantStatus("team", "test", "env", "alice")).isEqualTo(ConnectionApi.GrantStatus.ABSENT);
+        respond(200, "{\"member\":false,\"grant_present\":false}", null);
+        assertThat(api.grantStatus("team", "test", "env", "alice")).isEqualTo(ConnectionApi.GrantStatus.REQUESTER_LEFT);
+        for (String unknown : List.of("{}", "{\"member\":false}", granted.replace("true", "\"true\""),
+                "{\"member\":false,\"grant_present\":true}")) {
+            respond(200, unknown, null);
+            assertThatThrownBy(() -> api.grantStatus("team", "test", "env", "alice")).isInstanceOf(SottoClient.Failure.class);
+        }
+        respond(404, "", "not_found");
+        assertThatThrownBy(() -> api.grantStatus("team", "test", "env", "alice")).isInstanceOf(SottoClient.Failure.class);
+    }
+
+    @Test
     void preservesFailureSemanticsAndOmitsUpstreamBodies() throws Exception {
         for (var entry : Map.of(401, SottoClient.Kind.UNAUTHENTICATED, 403, SottoClient.Kind.FORBIDDEN,
                 409, SottoClient.Kind.CONFLICT, 429, SottoClient.Kind.RATE_LIMITED, 503, SottoClient.Kind.UNAVAILABLE,

@@ -60,6 +60,19 @@ public class ConnectionApi {
 
     public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
 
+    public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
+
+    public GrantStatus grantStatus(String org, String token, String environment, String user) throws SottoClient.Failure {
+        if (!identifier(environment) || !identifier(user)) throw new IllegalArgumentException("Invalid grant target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var data = client.scopedGet(credential, "environments/" + environment + "/members/" + user + "/grant-status", JsonNode.class);
+        boolean member = fact(data, "member");
+        boolean granted = fact(data, "grant_present");
+        if (!member && granted) throw invalid();
+        if (!member) return GrantStatus.REQUESTER_LEFT;
+        return granted ? GrantStatus.GRANTED : GrantStatus.ABSENT;
+    }
+
     /** Freshly verified for one request. The scoped credential stays inside this adapter. */
     public final class Membership {
         private final SottoClient.OrganisationCredential credential;
