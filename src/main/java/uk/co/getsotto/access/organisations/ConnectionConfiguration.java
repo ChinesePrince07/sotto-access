@@ -2,6 +2,7 @@ package uk.co.getsotto.access.organisations;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Clock;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -18,6 +19,9 @@ import uk.co.getsotto.access.sotto.ConnectionApi;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 @EnableScheduling
 class ConnectionConfiguration {
+    @Bean
+    Clock clock() { return Clock.systemUTC(); }
+
     @Bean
     OrganisationConnections organisationConnections(SottoRegistration config, JdbcTemplate db, TransactionTemplate tx,
             ConnectionApi api, @Value("${access.connections.key-file}") Path keyFile) throws IOException {

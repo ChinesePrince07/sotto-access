@@ -1,8 +1,10 @@
 package uk.co.getsotto.access.requests;
 
 import java.sql.Connection;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -26,12 +28,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
+import uk.co.getsotto.access.organisations.OrganisationConnections.GrantCheck;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static uk.co.getsotto.access.requests.AccessRequests.Action.*;
+import static uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus.*;
 
 class AccessRequestsPostgresIT {
     private static final PostgreSQLContainer PG = new PostgreSQLContainer(
@@ -39,7 +43,7 @@ class AccessRequestsPostgresIT {
     private static DriverManagerDataSource source;
     private static JdbcTemplate db;
     private final OrganisationConnections connections = mock(OrganisationConnections.class);
-    private final SottoIdentity actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+    private final SottoIdentity actor = new SottoIdentity("https://" + UUID.randomUUID() + ".test/integrations/access/oidc", "alice");
     private final String org = UUID.randomUUID().toString();
     private final UUID attempt = UUID.randomUUID();
     private AccessRequests requests;
@@ -421,6 +425,90 @@ class AccessRequestsPostgresIT {
             java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         } while (Instant.now().isBefore(deadline));
         fail("Expected a second transaction to be waiting on the publication lock");
+    }
+
+    @Test
+    void anObservationHonoursDecisionsMadeWhileTheLookupWasInFlight() throws Exception {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        publicationManager(reviewer, ConnectionApi.Role.ADMIN);
+        var granted = new GrantCheck(attempt, GRANTED);
+        UUID approved = requests.submit(actor, org, "env", null).open().id();
+        when(connections.checkGrant(org, "env", "alice")).thenAnswer(call -> {
+            requests.act(reviewer, approved, APPROVE);
+            return granted;
+        });
+        Instant now = Instant.now().plusSeconds(10);
+        worker(now).checkDue();
+        var history = requests.detail(actor, approved).history();
+        assertThat(history).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Fulfilled");
+        assertThat(history.get(1).actor()).isEqualTo("reviewer");
+        assertThat(history.getLast().actor()).isNull();
+
+        UUID withdrawn = requests.submit(actor, org, "env", null).open().id();
+        doAnswer(call -> {
+            requests.act(actor, withdrawn, WITHDRAW);
+            return granted;
+        }).when(connections).checkGrant(org, "env", "alice");
+        worker(now).checkDue();
+        assertThat(requests.detail(actor, withdrawn).history()).extracting(AccessRequests.Event::state)
+                .containsExactly("Pending", "Withdrawn");
+
+        UUID closed = requests.submit(actor, org, "env", null).open().id();
+        var preview = publication.preview(reviewer, org, "env");
+        doAnswer(call -> {
+            publication.confirm(reviewer, org, "env", preview.version());
+            return granted;
+        }).when(connections).checkGrant(org, "env", "alice");
+        worker(now).checkDue();
+        assertThat(requests.detail(actor, closed).history()).extracting(AccessRequests.Event::state)
+                .containsExactly("Pending", "Closed");
+    }
+
+    @Test
+    void aRestartRetriesUnknownFactsAndSupersedesObservationsFromEarlierChecks() {
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        Instant now = Instant.now().plusSeconds(10);
+        when(connections.checkGrant(org, "env", "alice"))
+                .thenThrow(new OrganisationConnections.MetadataUnavailable())
+                .thenAnswer(call -> {
+                    // This lookup outlives its deadline. A restarted worker checks again and observes no grant.
+                    worker(now.plusSeconds(120)).checkDue();
+                    return new GrantCheck(attempt, GRANTED);
+                })
+                .thenReturn(new GrantCheck(attempt, ABSENT), new GrantCheck(UUID.randomUUID(), REQUESTER_LEFT),
+                        new GrantCheck(attempt, GRANTED));
+        worker(now).checkDue();
+        worker(now.plusSeconds(59)).checkDue();
+        verify(connections).checkGrant(org, "env", "alice");
+        worker(now.plusSeconds(60)).checkDue();
+        worker(now.plusSeconds(180)).checkDue(); // Observation from a different connection attempt.
+        assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state).containsExactly("Pending");
+        worker(now.plusSeconds(240)).checkDue();
+        worker(now.plusSeconds(300)).checkDue();
+        assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state)
+                .containsExactly("Pending", "Access already granted");
+    }
+
+    @Test
+    void failedChecksYieldToTheNextDueRequestsAcrossRestarts() {
+        db.update("""
+                INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, state)
+                SELECT gen_random_uuid(), ?, ?, 'env', 'user' || i, 'Payments', 'Pending' FROM generate_series(1, 17) i
+                """, actor.issuer(), org);
+        var seen = new ArrayList<String>();
+        when(connections.checkGrant(eq(org), eq("env"), anyString())).thenAnswer(call -> {
+            seen.add(call.getArgument(2));
+            throw new OrganisationConnections.MetadataUnavailable();
+        });
+        Instant now = Instant.now().plusSeconds(10);
+        worker(now).checkDue();
+        assertThat(seen).hasSize(16).doesNotHaveDuplicates();
+        worker(now).checkDue();
+        assertThat(seen).hasSize(17).doesNotHaveDuplicates();
+    }
+
+    private RequestReconciliation worker(Instant time) {
+        return new RequestReconciliation(db, connections, Clock.fixed(time, ZoneOffset.UTC), actor.issuer(), Duration.ofMinutes(1));
     }
 
     @Test
