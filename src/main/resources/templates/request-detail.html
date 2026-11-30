@@ -30,13 +30,17 @@
         <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
         <a th:href="${detail.environmentUrl}">Open environment in Sotto</a>
     </section>
+    <section th:if="${detail.request.state == 'Fulfilled' or detail.request.state == 'Access already granted'}">
+        <p>Sotto confirmed the requester held the grant at the time shown in the history.</p>
+        <a th:href="${detail.environmentUrl}">Open in Sotto</a>
+    </section>
     <form th:if="${detail.canWithdraw()}" method="post" th:action="@{/requests/{id}/actions(id=${id})}">
         <button type="submit" name="action" value="withdraw">Withdraw request</button>
     </form>
     <h2>Request history</h2>
     <ol>
         <li th:each="event : ${detail.history}">
-            <strong th:text="${event.state}"></strong> · <span th:text="${event.actor}"></span> ·
+            <strong th:text="${event.state}"></strong> · <span th:text="${event.actor ?: 'Confirmed by Sotto'}"></span> ·
             <time th:datetime="${event.at}" th:text="${#temporals.format(event.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             <p th:if="${event.closureReason != null}" th:text="${event.closureReason}"></p>
         </li>

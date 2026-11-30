@@ -202,6 +202,12 @@ public class OrganisationConnections {
 
     public record ReadinessCheck(UUID activeAttempt, Optional<ConnectionApi.Readiness> facts) {}
 
+    public record GrantCheck(UUID activeAttempt, ConnectionApi.GrantStatus status) {}
+
+    public GrantCheck checkGrant(String org, String environment, String requester) {
+        return withActive(org, (attempt, token) -> new GrantCheck(attempt, sotto.grantStatus(org, token, environment, requester)));
+    }
+
     public ReadinessCheck readiness(String org, SottoIdentity actor, String environment) {
         return withActive(org, actor, (attempt, token) -> {
             var facts = sotto.readiness(org, token, actor.userId(), environment);
@@ -220,8 +226,12 @@ public class OrganisationConnections {
     private interface ScopedLookup<T> { T read(UUID attempt, String token) throws Failure; }
 
     private <T> T withActive(String org, SottoIdentity actor, ScopedLookup<T> lookup) {
-        if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(org)
-                || !ConnectionApi.identifier(actor.userId())) throw denied();
+        if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(actor.userId())) throw denied();
+        return withActive(org, lookup);
+    }
+
+    private <T> T withActive(String org, ScopedLookup<T> lookup) {
+        if (!ConnectionApi.identifier(org)) throw denied();
         Active current = active(org);
         if (current == null) throw denied();
         try {

@@ -165,6 +165,27 @@ The requester can choose **Withdraw request** while it is pending or approved.
 The history keeps the submission, any earlier decision and the withdrawal.
 Withdrawing leaves any grant already issued in Sotto in place.
 
+## Follow a request after sharing
+
+Access checks open requests even when everyone is signed out. If Sotto confirms
+the grant, an approved request becomes **Fulfilled** and a pending request
+becomes **Access already granted**. The private history shows when Sotto
+confirmed the grant and keeps the original review decision. Choose **Open in
+Sotto** to open the environment.
+
+If the requester leaves the organisation, Access closes their open requests
+when Sotto confirms their departure. After rejoining, they can submit a fresh
+request through the published environment. An outage leaves requests open.
+Checks resume after the organisation reconnects.
+
+The worker checks up to 16 due requests per scan, oldest first. It waits five
+seconds between scans. Each open request becomes due again after one minute
+by default. Set `ACCESS_RECONCILIATION_INTERVAL` to change that interval.
+For example, `2m` selects two minutes. The minimum is one second.
+A slow upstream or a backlog can extend
+the wait. Warnings report how many lookups were unavailable and how long the
+oldest checked request was overdue.
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).

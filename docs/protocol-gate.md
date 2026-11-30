@@ -115,3 +115,16 @@ The unpublication flow checks the pending and approved counts, a manager losing
 their role after viewing the preview, and private request histories after
 closure. It reads the creator’s Sotto grant before and after confirmation and
 replays an old confirmation against a newly published environment.
+
+The reconciliation flow closes every Access client, stops the service, then
+issues two direct grants and removes a member in Sotto. After restarting
+against the same database, Access detects the disconnect and keeps all five
+request histories. Once reconnected, its scheduler records four observations.
+The test opens the original links and submits a fresh request after rejoining.
+
+In one local run with the default one minute interval, the worker checked
+three due requests in 145 ms and the fourth in 236 ms. All four outcomes
+were visible 60.3 seconds after reconnect. Each successful check reads
+connection status and then scoped grant status, giving eight Sotto reads for
+the four observations. The earlier declined request needed no check. These
+figures cover two environments in one organisation on a local fixture.
