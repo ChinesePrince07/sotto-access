@@ -54,6 +54,8 @@ class OrganisationConnectionsIT {
                 var service = app.getBean(OrganisationConnections.class);
                 var db = app.getBean(JdbcTemplate.class);
                 completeInBrowser(browser, handoff(browser, alice, org, "enable"));
+                var first = new OrganisationConnections.Attempt(org, db.queryForObject(
+                        "SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, org));
                 var second = service.stage(handoff(browser, bob, other, "enable"));
                 assertThat(service.resume(second)).isEqualTo(ACTIVE);
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(ACTIVE);
@@ -70,6 +72,7 @@ class OrganisationConnectionsIT {
                 assertThat(db.queryForObject("SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, other)).isEqualTo(healthy.id());
                 assertThat(db.queryForObject("SELECT verified FROM connection_attempts WHERE attempt_id = ?", Boolean.class, rotation.id())).isTrue();
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(UNAVAILABLE);
+                assertThat(service.resume(first)).isEqualTo(RESTART);
             }
             OrganisationConnections.Attempt revoked;
             try (var app = start(pg, keys)) {
@@ -87,7 +90,9 @@ class OrganisationConnectionsIT {
             try (var app = start(pg, keys)) {
                 var service = app.getBean(OrganisationConnections.class);
                 assertThat(service.resume(revoked)).isEqualTo(RESTART);
-                assertThat(service.forMember(org, alice.identity())).isEqualTo(PAUSED);
+                assertThat(service.forMember(org, bob.identity())).isEqualTo(FORBIDDEN);
+                assertThat(service.forMember(org, alice.identity())).isEqualTo(FORBIDDEN);
+                assertThat(service.resume(rotation)).isEqualTo(PAUSED);
                 assertThat(service.forMember(other, bob.identity())).isEqualTo(ACTIVE);
                 var reconnect = service.stage(handoff(browser, alice, org, "enable"));
                 assertThat(service.resume(reconnect)).isEqualTo(ACTIVE);

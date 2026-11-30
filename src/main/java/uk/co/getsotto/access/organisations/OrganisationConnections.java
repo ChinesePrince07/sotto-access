@@ -64,11 +64,7 @@ public class OrganisationConnections {
                 WHERE issuer = ? AND org_id = ? AND attempt_id = ?
                 """, rs -> rs.next() ? stored(rs) : null, issuer, attempt.org(), attempt.id());
         if (stored == null) {
-            Boolean current = db.queryForObject("""
-                    SELECT active_attempt IS NOT DISTINCT FROM ? FROM organisation_connections
-                    WHERE issuer = ? AND org_id = ?
-                    """, Boolean.class, attempt.id(), issuer, attempt.org());
-            return Boolean.TRUE.equals(current) ? currentState(attempt.org(), null) : State.RESTART;
+            return checkReceipt(attempt);
         }
         try {
             if (!stored.verified()) {
@@ -131,34 +127,60 @@ public class OrganisationConnections {
                 rs.getBoolean(4));
     }
 
+    private record Active(UUID attempt, UUID connection, CredentialKeys.Sealed secret) {}
+
+    private Active active(String org) {
+        return db.query("""
+                SELECT active_attempt, connection_id, key_id, credential FROM organisation_connections
+                WHERE issuer = ? AND org_id = ? AND active_attempt IS NOT NULL
+                """, rs -> rs.next() ? new Active(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        new CredentialKeys.Sealed(rs.getString(3), rs.getBytes(4))) : null, issuer, org);
+    }
+
+    private void clear(String org, Active previous) {
+        // A concurrent reconnect may already have replaced the credential since this status call began.
+        db.update("""
+                UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL,
+                    key_id = NULL, credential = NULL WHERE issuer = ? AND org_id = ? AND active_attempt = ?
+                """, issuer, org, previous.attempt());
+    }
+
+    private State checkReceipt(Attempt attempt) {
+        Active current = active(attempt.org());
+        if (current != null && !attempt.id().equals(current.attempt())) return State.RESTART;
+        try {
+            var lifecycle = sotto.lifecycle(attempt.org());
+            if (lifecycle == ConnectionApi.Lifecycle.DISCONNECTED || lifecycle == ConnectionApi.Lifecycle.PURGED) {
+                if (current != null) clear(attempt.org(), current);
+                return lifecycle == ConnectionApi.Lifecycle.DISCONNECTED ? State.PAUSED : State.RESTART;
+            }
+            if (current == null) return State.RESTART;
+            if (lifecycle != ConnectionApi.Lifecycle.CONNECTED) return State.UNAVAILABLE;
+            String token = keys.open(issuer, attempt.org(), attempt.id(), current.secret());
+            UUID receipt = sotto.confirm(attempt.id(), token);
+            return receipt.equals(current.connection()) ? State.ACTIVE : State.UNAVAILABLE;
+        } catch (Failure failure) {
+            return ended(failure) ? State.RESTART : State.UNAVAILABLE;
+        } catch (CredentialKeys.KeyUnavailable failure) {
+            return State.UNAVAILABLE;
+        }
+    }
+
     public State forMember(String org, SottoIdentity actor) {
         if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(org)
                 || !ConnectionApi.identifier(actor.userId())) return State.FORBIDDEN;
-        return transaction.execute(tx -> lockTenant(org) ? currentState(org, actor) : State.FORBIDDEN);
-    }
-
-    private State currentState(String org, SottoIdentity actor) {
+        Active current = active(org);
+        if (current == null) return State.FORBIDDEN;
         try {
-            var lifecycle = sotto.lifecycle(org);
-            switch (lifecycle) {
+            switch (sotto.lifecycle(org)) {
                 case DISCONNECTED, PURGED -> {
-                    db.update("""
-                            UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL,
-                                key_id = NULL, credential = NULL WHERE issuer = ? AND org_id = ?
-                            """, issuer, org);
-                    return lifecycle == ConnectionApi.Lifecycle.DISCONNECTED ? State.PAUSED : State.FORBIDDEN;
+                    clear(org, current);
+                    return State.FORBIDDEN;
                 }
                 case DELETION_PENDING -> { return State.UNAVAILABLE; }
                 case CONNECTED -> { }
             }
-            var active = db.query("""
-                    SELECT active_attempt, key_id, credential, true FROM organisation_connections
-                    WHERE issuer = ? AND org_id = ? AND active_attempt IS NOT NULL
-                    """, rs -> rs.next() ? stored(rs) : null, issuer, org);
-            if (active == null) return State.UNAVAILABLE;
-            // A setup receipt never authorises access to organisation data.
-            if (actor == null) return State.ACTIVE;
-            String token = keys.open(issuer, org, active.id(), active.secret());
+            String token = keys.open(issuer, org, current.attempt(), current.secret());
             return sotto.isMember(org, token, actor.userId()) ? State.ACTIVE : State.FORBIDDEN;
         } catch (Failure | CredentialKeys.KeyUnavailable failure) {
             return State.UNAVAILABLE;
