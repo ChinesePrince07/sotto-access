@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
-import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 @Controller
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
@@ -26,13 +25,13 @@ class RequestController {
 
     @GetMapping(ENVIRONMENT)
     String intake(@PathVariable String org, @PathVariable String environment,
-            @AuthenticationPrincipal SottoIdentity actor, Model model) throws Failure {
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
         return environmentPage(org, environment, requests.inspect(actor, org, environment), model);
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
-            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
+            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) {
         var page = requests.submit(actor, org, environment, reason);
         if (page.open() != null) {
             response.setStatus(303);
@@ -57,7 +56,7 @@ class RequestController {
         return "request-detail";
     }
 
-    @ExceptionHandler({Failure.class, MetadataUnavailable.class})
+    @ExceptionHandler(MetadataUnavailable.class)
     String unavailable(HttpServletResponse response, Model model) {
         return message(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
     }

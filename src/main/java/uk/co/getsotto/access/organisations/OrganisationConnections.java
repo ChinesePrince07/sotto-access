@@ -2,6 +2,7 @@ package uk.co.getsotto.access.organisations;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -190,7 +191,26 @@ public class OrganisationConnections {
 
     public record Member(String issuer, String org, UUID activeAttempt, ConnectionApi.Membership scope) {}
 
+    public record ReadinessCheck(UUID activeAttempt, Optional<ConnectionApi.Readiness> facts) {}
+
+    public ReadinessCheck readiness(String org, SottoIdentity actor, String environment) {
+        return withActive(org, actor, (attempt, token) -> {
+            var facts = sotto.readiness(org, token, actor.userId(), environment);
+            // A foreign environment supplies no membership fact. Preserve the organisation access check on that path.
+            if (facts.isEmpty() && sotto.membership(org, token, actor.userId()).isEmpty()) throw denied();
+            return new ReadinessCheck(attempt, facts);
+        });
+    }
+
     public Member requireMember(String org, SottoIdentity actor) {
+        return withActive(org, actor, (attempt, token) -> new Member(issuer, org, attempt,
+                sotto.membership(org, token, actor.userId()).orElseThrow(OrganisationConnections::denied)));
+    }
+
+    @FunctionalInterface
+    private interface ScopedLookup<T> { T read(UUID attempt, String token) throws Failure; }
+
+    private <T> T withActive(String org, SottoIdentity actor, ScopedLookup<T> lookup) {
         if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(org)
                 || !ConnectionApi.identifier(actor.userId())) throw denied();
         Active current = active(org);
@@ -205,8 +225,7 @@ public class OrganisationConnections {
                 case CONNECTED -> { }
             }
             String token = keys.open(issuer, org, current.attempt(), current.secret());
-            var scope = sotto.membership(org, token, actor.userId()).orElseThrow(OrganisationConnections::denied);
-            return new Member(issuer, org, current.attempt(), scope);
+            return lookup.read(current.attempt(), token);
         } catch (Failure | CredentialKeys.KeyUnavailable failure) {
             throw new MetadataUnavailable();
         }

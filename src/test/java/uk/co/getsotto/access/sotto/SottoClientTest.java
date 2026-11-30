@@ -120,26 +120,25 @@ class SottoClientTest {
 
     @Test
     void bindsReadinessToTheMemberAndRequiresEveryFact() throws Exception {
-        respond(200, "{\"role\":\"owner\"}", null);
-        var member = new ConnectionApi(client).membership("team", "test", "alice").orElseThrow();
+        var api = new ConnectionApi(client);
         String ready = "{\"environment_belongs\":true,\"member\":true,\"grant_present\":false,\"reviewer_available\":false}";
         respond(200, ready, null);
-        assertThat(member.readiness("env")).contains(new ConnectionApi.Readiness(true, false, false));
+        assertThat(api.readiness("team", "test", "alice", "env")).contains(new ConnectionApi.Readiness(true, false, false));
         var requests = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(http, times(2)).send(requests.capture(), any());
+        verify(http).send(requests.capture(), any());
         assertThat(requests.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team/environments/env/members/alice/readiness");
         assertThat(requests.getValue().headers().firstValue("Authorization")).contains("Bearer test");
         for (String invalid : List.of(ready.replace("true", "false"), ready.replace("false", "\"false\""),
                 ready.replace(",\"reviewer_available\":false", ""))) {
             respond(200, invalid, null);
-            assertThatThrownBy(() -> member.readiness("env")).isInstanceOf(SottoClient.Failure.class);
+            assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOf(SottoClient.Failure.class);
         }
         respond(404, "", "not_found");
-        assertThat(member.readiness("env")).isEmpty();
+        assertThat(api.readiness("team", "test", "alice", "env")).isEmpty();
         respond(404, "", null);
-        assertThatThrownBy(() -> member.readiness("env")).isInstanceOf(SottoClient.Failure.class);
+        assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOf(SottoClient.Failure.class);
         when(http.send(any(), any())).thenThrow(new HttpTimeoutException("timeout"));
-        assertThatThrownBy(() -> member.readiness("env")).isInstanceOfSatisfying(SottoClient.Failure.class,
+        assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOfSatisfying(SottoClient.Failure.class,
                 f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
     }
 

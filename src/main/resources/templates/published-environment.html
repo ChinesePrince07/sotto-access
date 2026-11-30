@@ -20,9 +20,8 @@
     </section>
     <section th:if="${!page.grantPresent and !page.reviewerAvailable}">
         <p>Another admin or owner is needed to review your request.</p>
-        <p th:if="${page.canManageMembers}">Invite a teammate or appoint an existing member as an admin.
+        <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
-        <p th:unless="${page.canManageMembers}">Ask an organisation owner to appoint a reviewer.</p>
     </section>
     <form th:if="${page.canSubmit()}" method="post" class="publication"
           th:action="@{/orgs/{org}/environments/{environment}/requests(org=${org},environment=${environment})}">

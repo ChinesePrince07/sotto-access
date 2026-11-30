@@ -23,7 +23,6 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.ConnectionApi;
-import uk.co.getsotto.access.sotto.SottoClient;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -38,7 +37,6 @@ class AccessRequestsPostgresIT {
     private final String org = UUID.randomUUID().toString();
     private final UUID attempt = UUID.randomUUID();
     private AccessRequests requests;
-    private ConnectionApi.Membership scope;
 
     @BeforeAll
     static void migrate() {
@@ -60,7 +58,7 @@ class AccessRequestsPostgresIT {
                 """, actor.issuer(), org, attempt, UUID.randomUUID());
         db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'env', 'Payments')",
                 actor.issuer(), org);
-        scope = authorise(actor, ConnectionApi.Role.MEMBER);
+        authorise(actor, ConnectionApi.Role.MEMBER);
         ready(true, false, true);
         requests = new AccessRequests(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
     }
@@ -73,7 +71,8 @@ class AccessRequestsPostgresIT {
     }
 
     private void ready(boolean member, boolean granted, boolean reviewer) throws Exception {
-        when(scope.readiness("env")).thenReturn(Optional.of(new ConnectionApi.Readiness(member, granted, reviewer)));
+        when(connections.readiness(org, actor, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt,
+                Optional.of(new ConnectionApi.Readiness(member, granted, reviewer))));
     }
 
     @Test
@@ -135,13 +134,13 @@ class AccessRequestsPostgresIT {
         assertThat(requests.submit(actor, org, "env", null).grantPresent()).isTrue();
         ready(false, false, true);
         assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(AccessDeniedException.class);
-        when(scope.readiness("env")).thenReturn(Optional.empty());
+        when(connections.readiness(org, actor, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt, Optional.empty()));
         assertThatThrownBy(() -> requests.inspect(actor, org, "env")).isInstanceOf(AccessRequests.Missing.class);
         ready(true, false, true);
         db.update("UPDATE environment_publications SET published=false WHERE org_id=?", org);
         assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(AccessRequests.Missing.class);
-        when(scope.readiness("env")).thenThrow(mock(SottoClient.Failure.class));
-        assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(SottoClient.Failure.class);
+        when(connections.readiness(org, actor, "env")).thenThrow(new OrganisationConnections.MetadataUnavailable());
+        assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
         assertThat(db.queryForObject("SELECT count(*) FROM access_requests WHERE org_id=?", Integer.class, org)).isZero();
     }
 

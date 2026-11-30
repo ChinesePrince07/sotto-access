@@ -13,7 +13,6 @@ import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
 import uk.co.getsotto.access.sotto.ConnectionApi;
-import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
@@ -28,8 +27,9 @@ class AccessRequests {
         this.transaction = transaction;
     }
 
+    private record Target(String issuer, String org, String env, String requester) {}
     record Open(UUID id, String state) {}
-    record Page(String label, Open open, boolean grantPresent, boolean reviewerAvailable, boolean canManageMembers,
+    record Page(String label, Open open, boolean grantPresent, boolean reviewerAvailable,
                 URI environmentUrl, URI membersUrl, String problem) {
         public boolean canSubmit() { return open == null && !grantPresent && reviewerAvailable; }
     }
@@ -38,20 +38,21 @@ class AccessRequests {
     record Detail(Request request, List<Event> history) {}
     static final class Missing extends RuntimeException {}
 
-    Page inspect(SottoIdentity actor, String org, String env) throws Failure {
+    Page inspect(SottoIdentity actor, String org, String env) {
         return intake(actor, org, env, false, null);
     }
 
-    Page submit(SottoIdentity actor, String org, String env, String reason) throws Failure {
+    Page submit(SottoIdentity actor, String org, String env, String reason) {
         return intake(actor, org, env, true, reason);
     }
 
-    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason) throws Failure {
-        Member member = connections.requireMember(org, actor);
+    private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason) {
         if (!ConnectionApi.identifier(env)) throw new Missing();
-        var facts = member.scope().readiness(env).orElseThrow(Missing::new);
+        var check = connections.readiness(org, actor, env);
+        var facts = check.facts().orElseThrow(Missing::new);
+        var target = new Target(actor.issuer(), org, env, actor.userId());
         if (!facts.member()) throw new AccessDeniedException("Current membership required");
-        URI organisation = URI.create(member.issuer()).resolve("/app/orgs/" + org + "/");
+        URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + org + "/");
 
         // Finish the network checks before locking either the publication or the connection.
         return transaction.execute(tx -> {
@@ -59,21 +60,21 @@ class AccessRequests {
                     SELECT p.label FROM environment_publications p JOIN organisation_connections c USING (issuer, org_id)
                     WHERE p.issuer = ? AND p.org_id = ? AND p.env_id = ? AND p.published AND c.active_attempt = ?
                     FOR SHARE OF p, c
-                    """, rs -> rs.next() ? rs.getString(1) : null, member.issuer(), org, env, member.activeAttempt());
+                    """, rs -> rs.next() ? rs.getString(1) : null, actor.issuer(), org, env, check.activeAttempt());
             if (label == null) throw new Missing();
-            Open open = open(member, env, actor.userId());
+            Open open = open(target);
             String problem = null;
             if (submit && open == null && !facts.grantPresent() && facts.reviewerAvailable()) {
                 if (validReason(reason)) {
                     // A concurrent winner may already have closed by the time we can see it.
                     do {
-                        open = insert(member, env, actor.userId(), label, reason);
+                        open = insert(target, label, reason);
                     } while (open == null);
                 } else {
                     problem = "Use up to 500 characters of plain text for the reason.";
                 }
             }
-            return new Page(label, open, facts.grantPresent(), facts.reviewerAvailable(), member.scope().role().isAdminOrOwner(),
+            return new Page(label, open, facts.grantPresent(), facts.reviewerAvailable(),
                     organisation.resolve("environments/" + env), organisation.resolve("members"), problem);
         });
     }
@@ -83,26 +84,26 @@ class AccessRequests {
                 c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'));
     }
 
-    private Open open(Member member, String env, String user) {
+    private Open open(Target target) {
         return db.query("""
                 SELECT id, state FROM access_requests WHERE issuer = ? AND org_id = ? AND env_id = ?
                 AND requester_id = ? AND state IN ('Pending', 'Approved') FOR SHARE
                 """, rs -> rs.next() ? new Open(rs.getObject(1, UUID.class), rs.getString(2)) : null,
-                member.issuer(), member.org(), env, user);
+                target.issuer(), target.org(), target.env(), target.requester());
     }
 
-    private Open insert(Member member, String env, String user, String label, String reason) {
+    private Open insert(Target target, String label, String reason) {
         UUID id = UUID.randomUUID();
         int added = db.update("""
                 INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending') ON CONFLICT (issuer, org_id, env_id, requester_id)
                 WHERE state IN ('Pending', 'Approved') DO NOTHING
-                """, id, member.issuer(), member.org(), env, user, label, reason == null || reason.isBlank() ? null : reason.strip());
+                """, id, target.issuer(), target.org(), target.env(), target.requester(), label, reason == null || reason.isBlank() ? null : reason.strip());
         if (added == 0) {
             // A new statement sees the concurrent winner after its transaction commits.
-            return open(member, env, user);
+            return open(target);
         }
-        db.update("INSERT INTO request_history (request_id, state, actor_id) VALUES (?, 'Pending', ?)", id, user);
+        db.update("INSERT INTO request_history (request_id, state, actor_id) VALUES (?, 'Pending', ?)", id, target.requester());
         return new Open(id, "Pending");
     }
 

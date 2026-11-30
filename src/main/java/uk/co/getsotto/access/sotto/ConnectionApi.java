@@ -64,28 +64,13 @@ public class ConnectionApi {
     public final class Membership {
         private final SottoClient.OrganisationCredential credential;
         private final Role role;
-        private final String user;
 
-        private Membership(SottoClient.OrganisationCredential credential, Role role, String user) {
+        private Membership(SottoClient.OrganisationCredential credential, Role role) {
             this.credential = credential;
             this.role = role;
-            this.user = user;
         }
 
         public Role role() { return role; }
-
-        public Optional<Readiness> readiness(String environment) throws SottoClient.Failure {
-            if (!identifier(environment)) throw new IllegalArgumentException("Invalid environment identifier");
-            JsonNode data;
-            try {
-                data = client.scopedGet(credential, "environments/" + environment + "/members/" + user + "/readiness", JsonNode.class);
-            } catch (SottoClient.Failure failure) {
-                if (failure.kind() == SottoClient.Kind.NOT_FOUND && "not_found".equals(failure.code())) return Optional.empty();
-                throw failure;
-            }
-            if (!fact(data, "environment_belongs")) throw invalid();
-            return Optional.of(new Readiness(fact(data, "member"), fact(data, "grant_present"), fact(data, "reviewer_available")));
-        }
 
         public boolean ownsEnvironment(String environment) throws SottoClient.Failure {
             if (!identifier(environment)) throw new IllegalArgumentException("Invalid environment identifier");
@@ -102,6 +87,20 @@ public class ConnectionApi {
         }
     }
 
+    public Optional<Readiness> readiness(String org, String token, String user, String environment) throws SottoClient.Failure {
+        if (!identifier(user) || !identifier(environment)) throw new IllegalArgumentException("Invalid readiness target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        JsonNode data;
+        try {
+            data = client.scopedGet(credential, "environments/" + environment + "/members/" + user + "/readiness", JsonNode.class);
+        } catch (SottoClient.Failure failure) {
+            if (failure.kind() == SottoClient.Kind.NOT_FOUND && "not_found".equals(failure.code())) return Optional.empty();
+            throw failure;
+        }
+        if (!fact(data, "environment_belongs")) throw invalid();
+        return Optional.of(new Readiness(fact(data, "member"), fact(data, "grant_present"), fact(data, "reviewer_available")));
+    }
+
     public Optional<Membership> membership(String org, String token, String user) throws SottoClient.Failure {
         if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
         var credential = new SottoClient.OrganisationCredential(org, token);
@@ -114,7 +113,7 @@ public class ConnectionApi {
             case "member" -> Role.MEMBER;
             default -> throw invalid();
         };
-        return Optional.of(new Membership(credential, current, user));
+        return Optional.of(new Membership(credential, current));
     }
 
     public static boolean identifier(String value) {
