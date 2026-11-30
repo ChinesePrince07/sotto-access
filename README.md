@@ -137,6 +137,22 @@ The request opens with **Pending** status and a dated history entry. Use
 environment also shows a link to your open request. Access checks current
 membership when someone opens the private link.
 
+## Review or withdraw a request
+
+As an organisation admin or owner, open **Review queue** from **Requestable
+environments** or follow a private request link. The queue lists other members’
+pending requests, oldest first. Choose **Approve request** or **Decline
+request**. Reviewers can decide without holding the environment key.
+
+Approval records the decision. An admin or owner who holds the environment key
+can then choose **Open environment in Sotto** and share it with the requester.
+If the last reviewer leaves while a request is pending, another eligible
+reviewer can pick up the same request later.
+
+The requester can choose **Withdraw request** while it is pending or approved.
+The history keeps the submission, any earlier decision and the withdrawal.
+Withdrawing leaves any grant already issued in Sotto in place.
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).

@@ -105,3 +105,8 @@ rechecks eligibility after the only other reviewer loses their role, and opens
 a private request link through a fresh Sotto sign in. It verifies that losing
 the reviewer role removes access to another member’s request, including when
 the viewer owns another organisation.
+
+The reviewer flow also posts an old review form after demotion and removal,
+then signs a newly appointed admin into the original link. This admin can
+decide without holding the environment key. The gate follows approval through
+the Sotto grant handoff, requester withdrawal and a new request that is declined.
