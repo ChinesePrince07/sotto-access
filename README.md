@@ -68,6 +68,44 @@ is bound to that browser's sign-in attempt. Request detail pages and their
 membership checks arrive with the request workflow. The public shell and health
 endpoint also work with sign-in disabled.
 
+## Enable organisation connections
+
+Enable Sotto sign in as described above. Set `SOTTO_ACCESS_SETUP_CALLBACK_URL` in
+Sotto to the exact HTTPS URL of `/access/setup` on the registered Access host.
+Mount a dedicated credential keyring in Access, readable only by its service
+account. Set `ACCESS_CONNECTIONS_ENABLED=true` and
+`ACCESS_CONNECTIONS_KEYFILE=/run/keys/access-credentials.properties`, then
+restart Access. The existing sign in configuration can run independently.
+
+Generate the keyring in a new private directory on the operator's secret volume.
+For example, this creates a new file using a random 256 bit key and refuses to
+overwrite an existing keyring.
+
+```sh
+(umask 077; set -C; { printf 'current=initial\ninitial='; openssl rand -base64 32; } > access-credentials.properties)
+```
+
+Back up the keyring through a separate secret store. Keep it separate from the
+PostgreSQL dump and the deployment signing key. Each encrypted credential records
+the key identifier it needs. To change the encryption key, add a new identifier
+and key, set `current` to that identifier, then restart all Access instances
+with the same keyring. Owners can rotate their organisation credentials through
+Sotto to write replacements under the current key. Retain previous keys for
+pending attempts, active credentials and any retained backups that need them.
+
+An owner starts setup or rotation in Sotto and opens the returned link. Choose
+**Complete setup** in Access. After confirmation, **View connection** opens
+`/orgs/{org_id}/connection`. Access checks current membership with Sotto when a
+signed in user opens that page. A confirmed disconnect pauses the workflow.
+Reconnecting the same organisation preserves its tenant record.
+
+Access retries interrupted verification or confirmation in the background and
+offers **Retry setup** when the browser still holds the attempt. If the one time
+code expired or its redemption response was lost before Access could save the
+credential, start a new setup or rotation in Sotto. An unavailable status can
+also mean the matching encryption key is missing after a restore. Restore the
+matching keyring and restart Access to resume.
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).
