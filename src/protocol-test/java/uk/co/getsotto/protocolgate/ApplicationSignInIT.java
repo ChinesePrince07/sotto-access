@@ -65,9 +65,16 @@ class ApplicationSignInIT {
 
     @Test
     void signsInThroughCaddyAndReturnsOnlyToTheRequestedLocalPath(CapturedOutput output) throws Exception {
-        try (var browser = FIXTURE.httpClient(new CookieManager()); var isolated = FIXTURE.httpClient()) {
+        // Sotto uses ordinary browser cookie syntax. JDK CookieManager otherwise writes
+        // Max-Age cookies using the older versioned (quoted) Cookie header.
+        var cookies = new CookieManager(null, (origin, cookie) -> {
+            cookie.setVersion(0);
+            return java.net.CookiePolicy.ACCEPT_ORIGINAL_SERVER.shouldAccept(origin, cookie);
+        });
+        try (var browser = FIXTURE.httpClient(cookies); var isolated = FIXTURE.httpClient()) {
             String sottoCookie = loginToSotto(browser);
             var account = request(browser, FIXTURE.issuer().resolve("/auth/me"), null);
+            assertThat(account.statusCode()).isEqualTo(200);
             String subject = ProtocolFixture.JSON.readTree(account.body()).required("user_id").asString();
             var attempt = begin(browser);
             var authorised = request(browser, attempt.authorisation(), null);
