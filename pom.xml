@@ -24,6 +24,21 @@
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <!-- Match the version used by Spring Security 7.2.0. -->
+            <version>10.9.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.authlete</groupId>
+            <artifactId>http-message-signatures</artifactId>
+            <version>1.8</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
         <dependency>
@@ -90,26 +105,7 @@
     <profiles>
         <profile>
             <id>protocol-gate</id>
-            <dependencies>
-                <dependency>
-                    <groupId>org.springframework.boot</groupId>
-                    <artifactId>spring-boot-starter-security-oauth2-client</artifactId>
-                    <scope>test</scope>
-                </dependency>
-                <dependency>
-                    <groupId>com.nimbusds</groupId>
-                    <artifactId>nimbus-jose-jwt</artifactId>
-                    <!-- Match the version used by Spring Security 7.2.0. -->
-                    <version>10.9.1</version>
-                    <scope>test</scope>
-                </dependency>
-                <dependency>
-                    <groupId>com.authlete</groupId>
-                    <artifactId>http-message-signatures</artifactId>
-                    <version>1.8</version>
-                    <scope>test</scope>
-                </dependency>
-            </dependencies>
+
             <build>
                 <plugins>
                     <plugin>
@@ -134,7 +130,7 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <configuration>
                             <includes combine.self="override">
-                                <include>**/protocolgate/*IT.java</include>
+                                <include>**/protocolgate/Sotto*IT.java</include>
                             </includes>
                             <argLine>-Djavax.net.ssl.trustStore="${sotto.protocol.trust-store}" -Djavax.net.ssl.trustStorePassword=changeit</argLine>
                         </configuration>

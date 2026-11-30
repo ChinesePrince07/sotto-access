@@ -3,12 +3,26 @@ set -euo pipefail
 
 sotto_revision=eb9a874ed16f046f1ac31e74bd1af9e5003a3f5a
 postgres_image=postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+access_checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+fixture_args=(--postgres-image "$postgres_image")
+maven_args=(-Pprotocol-gate)
+features=e2e-access-protocol
+callback_scheme=http
+test_class=SottoSignInIT
+if [[ ${1:-} == --application ]]; then
+    shift
+    sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
+    features=e2e-mock-oauth
+    fixture_args+=(--production-issuer)
+    callback_scheme=https
+    test_class=ApplicationSignInIT
+    maven_args+=("-Dit.test=$test_class")
+fi
 if (( $# != 2 )); then
-    printf 'Usage: %s /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
-access_checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 sotto_checkout=$(cd -- "$1" && pwd -P)
 caddy=$(command -v -- "$2")
 caddy=$(cd -- "$(dirname -- "$caddy")" && pwd -P)/$(basename -- "$caddy")
@@ -19,12 +33,16 @@ if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
     exit 2
 fi
 
+if [[ "$test_class" == ApplicationSignInIT ]]; then
+    cmp "$access_checkout/contracts/sotto/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
+fi
+
 target_dir=${CARGO_TARGET_DIR:-"$sotto_checkout/target"}
 mkdir -p -- "$target_dir"
 target_dir=$(cd -- "$target_dir" && pwd -P)
 (
     cd -- "$sotto_checkout"
-    cargo build --target-dir "$target_dir" --locked -p sotto-server --features e2e-access-protocol
+    cargo build --target-dir "$target_dir" --locked -p sotto-server --features "$features"
 )
 
 # Pull the pinned harness's PostgreSQL image before starting the readiness clock.
@@ -63,6 +81,15 @@ printf 'Sotto fixture revision %s\n' "$sotto_revision"
 printf 'Access checkout revision %s\n' "$(git -C "$access_checkout" rev-parse HEAD)"
 cd -- "$access_checkout"
 
+if [[ "$callback_scheme" == https ]]; then
+    access_store="$scratch_dir/access.p12"
+    keytool -genkeypair -noprompt -alias access -keyalg EC -groupname secp256r1 \
+        -dname "CN=127.0.0.1" -ext "SAN=IP:127.0.0.1,DNS:localhost" -validity 1 \
+        -storetype PKCS12 -keystore "$access_store" -storepass changeit
+    keytool -exportcert -alias access -keystore "$access_store" -storepass changeit -file "$scratch_dir/access.cer"
+    maven_args+=("-Dsotto.protocol.callback-store=$access_store")
+fi
+
 for attempt in 1 2 3; do
     callback_port=$(python3 - <<'PY'
 import socket
@@ -76,8 +103,8 @@ PY
     fixture_log="$scratch_dir/fixture.log"
     : >"$fixture_log"
     "$sotto_checkout/scripts/access-protocol-fixture" \
-        --server "$target_dir/debug/sotto-server" --caddy "$caddy" --postgres-image "$postgres_image" \
-        --callback "http://127.0.0.1:$callback_port/login/oauth2/code/sotto" >"$fixture_log" 2>&1 &
+        "${fixture_args[@]}" --server "$target_dir/debug/sotto-server" --caddy "$caddy" \
+        --callback "$callback_scheme://127.0.0.1:$callback_port/login/oauth2/code/sotto" >"$fixture_log" 2>&1 &
     fixture_pid=$!
     connection=''
     for _attempt in {1..600}; do
@@ -98,9 +125,14 @@ PY
     keytool -importcert -noprompt -alias sotto-fixture -file "$ca" \
         -storetype PKCS12 -keystore "$trust_store" -storepass changeit
 
-    report=target/failsafe-reports/TEST-uk.co.getsotto.protocolgate.SottoSignInIT.xml
+    if [[ "$callback_scheme" == https ]]; then
+        keytool -importcert -noprompt -alias access -file "$scratch_dir/access.cer" \
+            -keystore "$trust_store" -storepass changeit
+    fi
+
+    report=target/failsafe-reports/TEST-uk.co.getsotto.protocolgate.$test_class.xml
     rm -f -- "$report"
-    ./mvnw --batch-mode --no-transfer-progress -Pprotocol-gate clean verify \
+    ./mvnw --batch-mode --no-transfer-progress "${maven_args[@]}" clean verify \
         "-Dsotto.protocol.connection=$connection" "-Dsotto.protocol.trust-store=$trust_store" &
     maven_pid=$!
     # Bash can handle a cancellation trap while waiting on the Maven child.

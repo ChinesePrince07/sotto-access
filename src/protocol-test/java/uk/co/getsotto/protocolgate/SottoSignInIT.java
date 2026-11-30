@@ -1,18 +1,13 @@
 package uk.co.getsotto.protocolgate;
 
 import java.net.URI;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.ParseException;
 import java.time.Duration;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -58,10 +53,12 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
 
+import static uk.co.getsotto.protocolgate.BrowserExchange.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = SottoSignInIT.TestAccess.class, webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
         properties = {
+                "server.servlet.session.cookie.name=JSESSIONID",
                 // RestClient's debug logging includes the token request form.
                 "logging.level.org.springframework.web.client=OFF",
                 "logging.level.org.springframework.security=INFO"
@@ -133,40 +130,6 @@ class SottoSignInIT {
             assertThat(claims.required("issuer").asString()).isEqualTo(FIXTURE.issuer().toString());
             assertThat(claims.required("subject").asString()).isEqualTo(sottoUser);
         }
-    }
-
-    private static HttpResponse<String> request(HttpClient browser, URI target, String cookie) throws Exception {
-        var request = HttpRequest.newBuilder(target).timeout(Duration.ofSeconds(10)).GET();
-        if (cookie != null) {
-            request.header("Cookie", cookie);
-        }
-        return browser.send(request.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private static URI location(HttpResponse<?> response) {
-        return URI.create(response.headers().firstValue("Location").orElseThrow());
-    }
-
-    private static String cookie(HttpResponse<?> response, String name) {
-        return response.headers().allValues("Set-Cookie").stream()
-                .filter(value -> value.startsWith(name + "="))
-                .map(value -> value.split(";", 2)[0])
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("Missing " + name + " cookie"));
-    }
-
-    private static Map<String, String> query(URI uri) {
-        Map<String, String> result = new HashMap<>();
-        for (String field : uri.getRawQuery().split("&")) {
-            String[] pair = field.split("=", 2);
-            result.put(URLDecoder.decode(pair[0], StandardCharsets.UTF_8),
-                    URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
-        }
-        return result;
-    }
-
-    private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     @Configuration(proxyBeanMethods = false)
