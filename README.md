@@ -214,6 +214,13 @@ check every 15 minutes. The worker handles up to 16 due organisations per scan
 on its own scheduler so slow status checks leave the shared workers available
 for request reconciliation, retention and setup recovery.
 
+## Restore from backup
+
+Restore Access into a fresh database with the guarded import. Each organisation
+stays unavailable until Access checks its status with Sotto and removes expired
+history. The self hosted recovery procedure supports backups up to 30 days old.
+[Backup and restore runbook](docs/backup-restore.md)
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).
