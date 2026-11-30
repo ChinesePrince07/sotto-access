@@ -69,7 +69,7 @@ class RequestReconciliation {
         // Commit each deadline before contacting Sotto. A restart retries after that deadline.
         return db.query("""
                 WITH due AS (
-                    SELECT r.id, r.next_check_at FROM access_requests r JOIN organisation_connections c USING (issuer, org_id)
+                    SELECT r.id, r.next_check_at FROM access_requests r JOIN available_organisation_connections c USING (issuer, org_id)
                     WHERE r.issuer = ? AND c.active_attempt IS NOT NULL AND r.state IN ('Pending', 'Approved')
                         AND r.next_check_at <= ?
                     ORDER BY r.next_check_at, r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
@@ -86,7 +86,7 @@ class RequestReconciliation {
         // evaluates the winning request state under its row lock and appends exactly one event.
         db.update("""
                 WITH active AS (
-                    SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
+                    SELECT 1 FROM available_organisation_connections WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
                 ), changed AS (
                     UPDATE access_requests
                     SET state = CASE WHEN ? THEN 'Closed' WHEN state = 'Approved' THEN 'Fulfilled' ELSE 'Access already granted' END

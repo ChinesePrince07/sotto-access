@@ -210,9 +210,17 @@ When Sotto reports a completed purge, Access disables the local connection
 and records the confirmation before removing publications, requests, history
 and connection credentials from its database. An interrupted cleanup resumes
 from that confirmation. Each organisation normally becomes due for a status
-check every 15 minutes. The worker handles up to 16 due organisations per scan
-on its own scheduler so slow status checks leave the shared workers available
-for request reconciliation, retention and setup recovery.
+check every 15 minutes. The worker handles up to 16 due organisations per scan.
+The lifecycle scheduler has two workers so ordinary purges can proceed while
+restore verification waits for Sotto. Request reconciliation, retention and
+setup recovery use the application scheduler.
+
+## Restore from backup
+
+Restore Access into a fresh database with the guarded import. Each organisation
+stays unavailable until Access checks its status with Sotto and removes expired
+history. The self hosted recovery procedure supports backups up to 30 days old.
+[Backup and restore runbook](docs/backup-restore.md)
 
 ## Licence
 

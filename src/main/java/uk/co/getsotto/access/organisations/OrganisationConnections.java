@@ -48,13 +48,15 @@ public class OrganisationConnections {
         // The organisation is unknown until redemption returns. Concurrent setups share this lock.
         db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", (rs, i) -> 0, issuer);
         var stage = sotto.redeem(code);
-        var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
         // Lock an existing parent as well as a new one until the attempt is attached.
         // A concurrent final rejection may otherwise discard an empty first setup between the two writes.
-        db.update("""
+        int available = db.update("""
                 INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?)
                 ON CONFLICT (issuer, org_id) DO UPDATE SET org_id = EXCLUDED.org_id
+                WHERE organisation_connections.restore_check_at IS NULL
                 """, issuer, stage.org());
+        if (available == 0) throw new MetadataUnavailable();
+        var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
         db.update("""
                 INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
                 VALUES (?, ?, ?, ?, ?)
@@ -143,7 +145,7 @@ public class OrganisationConnections {
 
     private boolean lockTenant(String org) {
         return Boolean.TRUE.equals(db.query("""
-                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? AND NOT purge_confirmed FOR UPDATE
+                SELECT 1 FROM available_organisation_connections WHERE issuer = ? AND org_id = ? AND NOT purge_confirmed FOR UPDATE
                 """, (ResultSet rs) -> rs.next(), issuer, org));
     }
 
@@ -156,7 +158,7 @@ public class OrganisationConnections {
 
     private Active active(String org) {
         return db.query("""
-                SELECT active_attempt, connection_id, key_id, credential FROM organisation_connections
+                SELECT active_attempt, connection_id, key_id, credential FROM available_organisation_connections
                 WHERE issuer = ? AND org_id = ? AND active_attempt IS NOT NULL
                 """, rs -> rs.next() ? new Active(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         new CredentialKeys.Sealed(rs.getString(3), rs.getBytes(4))) : null, issuer, org);
@@ -216,7 +218,7 @@ public class OrganisationConnections {
     /** Call within the publication transaction after completing any Sotto lookups. */
     public void lockActive(Member member) {
         boolean active = Boolean.TRUE.equals(db.query("""
-                SELECT 1 FROM organisation_connections
+                SELECT 1 FROM available_organisation_connections
                 WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
                 """, (ResultSet rs) -> rs.next(), member.issuer(), member.org(), member.activeAttempt()));
         if (!active) throw new MetadataUnavailable();
@@ -282,7 +284,7 @@ public class OrganisationConnections {
 
     public void retryPending() {
         var due = db.query("""
-                SELECT org_id, attempt_id FROM connection_attempts
+                SELECT org_id, attempt_id FROM connection_attempts JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND retry_at <= now() ORDER BY retry_at, attempt_id LIMIT 16
                 """, (rs, index) -> new Attempt(rs.getString(1), rs.getObject(2, UUID.class)), issuer);
         for (var attempt : due) {

@@ -103,7 +103,7 @@ class OrganisationPurgeIT {
         return id;
     }
 
-    private static void completeFixtureDeletion(String org) throws Exception {
+    static void completeFixtureDeletion(String org) throws Exception {
         URI fixture = URI.create(Files.readString(Path.of(System.getProperty("sotto.protocol.fixture-db-file"))).strip());
         assertThat(fixture.getHost()).isEqualTo("127.0.0.1");
         assertThat(fixture.getPath()).isEqualTo("/postgres");

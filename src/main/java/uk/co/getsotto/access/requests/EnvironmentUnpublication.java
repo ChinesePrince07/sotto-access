@@ -47,7 +47,7 @@ class EnvironmentUnpublication {
         var preview = db.query("""
                 SELECT p.label, p.publication_version, count(*) FILTER (WHERE r.state = 'Pending'),
                        count(*) FILTER (WHERE r.state = 'Approved')
-                FROM environment_publications p JOIN organisation_connections c USING (issuer, org_id)
+                FROM environment_publications p JOIN available_organisation_connections c USING (issuer, org_id)
                 LEFT JOIN access_requests r ON (r.issuer, r.org_id, r.env_id) = (p.issuer, p.org_id, p.env_id)
                     AND r.state IN ('Pending', 'Approved')
                 WHERE p.issuer = ? AND p.org_id = ? AND p.env_id = ? AND p.published AND c.active_attempt = ?

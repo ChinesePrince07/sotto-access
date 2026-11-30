@@ -44,6 +44,10 @@ final class ConnectedFixture {
     }
 
     static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys) throws Exception {
+        return start(pg, keys, "sotto_access");
+    }
+
+    static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys, String database) throws Exception {
         var settings = ProtocolFixture.JSON.readTree(Path.of(System.getProperty("sotto.protocol.connection")).toFile());
         Path deployment = Path.of(settings.required("deployment_key_path").asString());
         return new SpringApplicationBuilder(SottoAccessApplication.class).run(
@@ -54,7 +58,7 @@ final class ConnectedFixture {
                 "--server.address=127.0.0.1", "--server.port=" + SETUP.getPort(),
                 "--server.ssl.key-store=" + Path.of(System.getProperty("sotto.protocol.callback-store")).toUri(),
                 "--server.ssl.key-store-password=changeit",
-                "--spring.datasource.url=jdbc:postgresql://" + pg.getHost() + ":" + pg.getMappedPort(5432) + "/sotto_access",
+                "--spring.datasource.url=jdbc:postgresql://" + pg.getHost() + ":" + pg.getMappedPort(5432) + "/" + database,
                 "--spring.datasource.username=sotto_access", "--spring.datasource.password=fixture");
     }
 

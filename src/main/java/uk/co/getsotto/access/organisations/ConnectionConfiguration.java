@@ -18,9 +18,11 @@ import uk.co.getsotto.access.sotto.ConnectionApi;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class ConnectionConfiguration {
     @Bean(defaultCandidate = false)
-    ThreadPoolTaskScheduler organisationPurgeScheduler() {
+    ThreadPoolTaskScheduler organisationLifecycleScheduler() {
         var scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setThreadNamePrefix("organisation-purge-");
+        // Each fixed delay scan occupies one worker while waiting on Sotto.
+        scheduler.setPoolSize(2);
+        scheduler.setThreadNamePrefix("organisation-lifecycle-");
         return scheduler;
     }
 

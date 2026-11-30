@@ -1,0 +1,66 @@
+# Restore an Access backup
+
+Use a fresh PostgreSQL 16 recovery database and an Access build with migration 9 or later. The supported self hosted backup window is **30 days from archive creation**. Set expiry in your backup store and retain the corresponding Sotto recovery evidence and keys for that window. Sotto keeps completed purge receipts and prior links without automatic expiry. The archive can contain private reasons and labels for organisations deleted since it was taken. [Sotto backup horizon](https://github.com/getsotto/sotto/blob/1cce26194223f004f3fec5441ef3bf1669cee1eb/deploy/ACCESS-ISSUER.md#check-connection-and-purge-status)
+
+## Take the backup
+
+Run the PostgreSQL client as the Access database role. Supply connection settings through your usual secret runner. Give each dump a new path in encrypted backup storage and record its creation time and checksum.
+
+```sh
+umask 077
+pg_dump -U sotto_access -d sotto_access -Fc -n access -f "$archive"
+```
+
+Back up the credential encryption keyring separately, including the key IDs and values used for active credentials and staged attempts. Keep the registered P-256 deployment private key and its matching public PEM in your deployment secret store. Record the issuer, client ID, callback URLs and current history retention setting. The database holds encrypted organisation credentials. The keyring opens them and the deployment key signs status lookups. [Access configuration](../README.md#enable-organisation-connections)
+
+## Confirm the Sotto recovery point
+
+Use a current authoritative Sotto issuer. If Sotto also needs recovery, complete its isolated restore first. Confirm its recovery point includes migration 79 and the latest acknowledged connection changes for surviving organisations. Replay the newest cumulative tombstone journal covering completed purges since the dump. If replay finds a live copy of a purged organisation, keep services offline and recover Sotto through that purge. Record the successful replay before starting Access. [Sotto deletion restore procedure](https://github.com/getsotto/sotto/blob/1cce26194223f004f3fec5441ef3bf1669cee1eb/deploy/ORGANISATION-DELETION-RUNBOOK.md#isolated-restore-rehearsal)
+
+## Import with the restore guard
+
+1. Stop every Access instance and worker before cutover. Verify the archive checksum and age. Keep the old database isolated.
+2. On the recovery PostgreSQL server, create a fresh database with an **empty** `access` schema owned by the restricted Access role. On a new cluster the normal provisioning script creates both. If the role already exists, an administrator can use the following commands. [Database provisioning](database.md)
+
+   ```sh
+   createdb -U postgres -T template0 recovered
+   psql -X -v ON_ERROR_STOP=1 -U postgres -d recovered <<'SQL'
+   REVOKE ALL ON DATABASE recovered FROM PUBLIC;
+   GRANT CONNECT ON DATABASE recovered TO sotto_access;
+   REVOKE ALL ON SCHEMA public FROM PUBLIC;
+   CREATE SCHEMA access AUTHORIZATION sotto_access;
+   SQL
+   ```
+
+3. Run the guarded import as the schema owner. Choose the database name created above. On a freshly provisioned cluster its default name is `sotto_access`.
+
+   ```sh
+   PGUSER=sotto_access PGDATABASE=recovered scripts/restore-access-backup "$archive"
+   ```
+
+   The script imports the schema contents and marks every restored organisation in one transaction. The archive must include the organisation table introduced in migration 2. An archive or SQL error rolls back the import. Keep Access offline on error and retry from a verified archive. An ordinary `pg_restore` by itself omits this step. Before starting Access the first count below must be zero.
+
+   ```sql
+   SELECT count(*) FILTER (WHERE restore_check_at IS NULL) AS available,
+          count(*) AS restored
+   FROM access.organisation_connections;
+   ```
+
+4. Mount the matching keyring and deployment keypair. Use the same registered issuer, client ID and callbacks, enable organisation connections and apply the current history retention setting. Point `SPRING_DATASOURCE_URL` at the recovery database and start the new Access build. Normal Flyway startup preserves the guard on older organisation archives. Keep older builds pointed away from this database.
+
+## Track verification and recover a connection
+
+The worker checks up to 16 due organisations per scan using signed Sotto status. Each claim records a retry time before the network call. An unavailable issuer, a missing prior link or a pending deletion leaves the organisation blocked. The next attempt becomes due after one minute. Restarting Access preserves both completed work and outstanding checks.
+
+```sql
+SELECT issuer, org_id, restore_check_at AS next_attempt, purge_confirmed
+FROM access.organisation_connections
+WHERE restore_check_at IS NOT NULL
+ORDER BY restore_check_at, org_id;
+```
+
+A completed purge removes the organisation and its dependent records. A verified survivor becomes available to normal checks once Access has expired its entire backlog of terminal history. A disconnected survivor also loses the archived active credential. Unverified organisations remain outside member views, setup recovery, request checks and ordinary expiry while other organisations can resume. A successful health probe alone says nothing about an individual organisation's verification.
+
+If a confirmed survivor cannot read metadata, check the mounted keyring and current registration. A credential rotated after the archive was taken can decrypt successfully and still be refused by Sotto. A current owner can **rotate** the connection in Sotto’s organisation team panel, follow the new setup link and choose **Complete setup** in Access. For a disconnected organisation the owner starts a new connection there. Open **View connection** as a current member to verify recovery. For a missing prior link, check the original deployment registration and the Sotto recovery point. Leave the organisation guarded until signed status succeeds. [Sotto connection management](https://github.com/getsotto/sotto/blob/1cce26194223f004f3fec5441ef3bf1669cee1eb/deploy/ACCESS-ISSUER.md#manage-an-organisation-connection)
+
+Record the backup age, journal replay, guard counts, outstanding organisations and the result of a member check in your private recovery record. The automated rehearsal runs this import against disposable PostgreSQL and Sotto instances. [Run the restore rehearsal](protocol-gate.md#backup-restore)

@@ -32,7 +32,7 @@ class OrganisationPurge {
 
     private record Due(String org, boolean confirmed) {}
 
-    @Scheduled(scheduler = "organisationPurgeScheduler", fixedDelay = 10_000, initialDelay = 5000)
+    @Scheduled(scheduler = "organisationLifecycleScheduler", fixedDelay = 10_000, initialDelay = 5000)
     void checkDue() {
         for (int i = 0; i < 16; i++) {
             Due due = claim();
@@ -52,7 +52,7 @@ class OrganisationPurge {
     private Due claim() {
         return db.query("""
                 WITH due AS (
-                    SELECT issuer, org_id FROM organisation_connections WHERE issuer = ? AND next_lifecycle_check <= now()
+                    SELECT issuer, org_id FROM available_organisation_connections WHERE issuer = ? AND next_lifecycle_check <= now()
                     ORDER BY next_lifecycle_check, org_id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
                 UPDATE organisation_connections c SET next_lifecycle_check = now() +
