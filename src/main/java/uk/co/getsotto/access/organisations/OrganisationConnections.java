@@ -49,7 +49,12 @@ public class OrganisationConnections {
         db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", (rs, i) -> 0, issuer);
         var stage = sotto.redeem(code);
         var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
-        db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?) ON CONFLICT DO NOTHING", issuer, stage.org());
+        // Lock an existing parent as well as a new one until the attempt is attached.
+        // A concurrent final rejection may otherwise discard an empty first setup between the two writes.
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?)
+                ON CONFLICT (issuer, org_id) DO UPDATE SET org_id = EXCLUDED.org_id
+                """, issuer, stage.org());
         db.update("""
                 INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
                 VALUES (?, ?, ?, ?, ?)
@@ -105,6 +110,14 @@ public class OrganisationConnections {
         } catch (Failure failure) {
             if (ended(failure)) {
                 removeAttempt(attempt);
+                // Before verification there is no prior link for a signed status lookup.
+                // Only discard the empty setup record. A previously verified or migrated tenant stays scheduled.
+                db.update("""
+                        DELETE FROM organisation_connections c WHERE c.issuer = ? AND c.org_id = ?
+                        AND c.next_lifecycle_check IS NULL AND c.active_attempt IS NULL AND NOT c.purge_confirmed
+                        AND NOT EXISTS (SELECT FROM connection_attempts a WHERE (a.issuer, a.org_id) = (c.issuer, c.org_id))
+                        AND NOT EXISTS (SELECT FROM environment_publications p WHERE (p.issuer, p.org_id) = (c.issuer, c.org_id))
+                        """, issuer, attempt.org());
                 return State.RESTART;
             }
         } catch (CredentialKeys.KeyUnavailable failure) {

@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
+import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient;
 
 import static org.assertj.core.api.Assertions.*;
 import static uk.co.getsotto.access.organisations.OrganisationConnections.State.*;
@@ -19,6 +21,32 @@ import static uk.co.getsotto.protocolgate.BrowserExchange.*;
 import static uk.co.getsotto.protocolgate.ConnectedFixture.*;
 
 class OrganisationConnectionsIT {
+    @Test
+    void discardsAnUnlinkedSetupOnlyAfterItsLastAttemptEnds(@TempDir Path directory) throws Exception {
+        try (var pg = postgres(); var browser = FIXTURE.httpClient()) {
+            pg.start();
+            try (var app = start(pg, keyring(directory))) {
+                var service = app.getBean(OrganisationConnections.class);
+                var db = app.getBean(JdbcTemplate.class);
+                var owner = login(browser, "fixture-owner");
+                String org = createOrg(browser, owner);
+                var superseded = service.stage(handoff(browser, owner, org, "enable"));
+                var replacement = service.stage(handoff(browser, owner, org, "enable"));
+                assertThat(service.resume(superseded)).isEqualTo(RESTART);
+                assertThat(db.queryForList("SELECT attempt_id FROM connection_attempts WHERE org_id = ?", UUID.class, org))
+                        .containsExactly(replacement.id());
+
+                call(browser, SOTTO.resolve(API + org + "/connection"), "DELETE", owner.cookie(), null, 204);
+                assertThatThrownBy(() -> app.getBean(ConnectionApi.class).lifecycle(org))
+                        .isInstanceOfSatisfying(SottoClient.Failure.class, failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.NOT_FOUND));
+                service.retryPending();
+                assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE org_id = ?", Integer.class, org)).isZero();
+                assertThat(service.resume(replacement)).isEqualTo(RESTART);
+                assertThat(service.resume(service.stage(handoff(browser, owner, org, "enable")))).isEqualTo(ACTIVE);
+            }
+        }
+    }
+
     @Test
     void recoversTheSameAttemptAndReconnectsTheSameTenant(@TempDir Path directory) throws Exception {
         Path keys = keyring(directory);
