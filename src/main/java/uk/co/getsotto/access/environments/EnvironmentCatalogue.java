@@ -40,7 +40,7 @@ public class EnvironmentCatalogue {
         Member member = connections.requireMember(org, actor);
         if (page < 1) throw new InvalidInput("Choose a valid catalogue page.");
         var rows = db.query("""
-                SELECT env_id, label FROM environment_publications JOIN organisation_connections USING (issuer, org_id)
+                SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
                 ORDER BY env_id LIMIT ? OFFSET ?
                 """, (rs, index) -> new Environment(rs.getString(1), rs.getString(2)),

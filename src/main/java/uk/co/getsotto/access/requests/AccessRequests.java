@@ -75,7 +75,7 @@ class AccessRequests {
         // Finish the network checks before locking either the publication or the connection.
         return transaction.execute(tx -> {
             String label = db.query("""
-                    SELECT p.label FROM environment_publications p JOIN organisation_connections c USING (issuer, org_id)
+                    SELECT p.label FROM environment_publications p JOIN available_organisation_connections c USING (issuer, org_id)
                     WHERE p.issuer = ? AND p.org_id = ? AND p.env_id = ? AND p.published AND c.active_attempt = ?
                     FOR SHARE OF p, c
                     """, rs -> rs.next() ? rs.getString(1) : null, actor.issuer(), org, env, check.activeAttempt());
@@ -126,7 +126,10 @@ class AccessRequests {
     }
 
     private Reference reference(SottoIdentity actor, UUID id) {
-        var ref = db.query("SELECT org_id, env_id, requester_id, state FROM access_requests WHERE issuer = ? AND id = ?",
+        var ref = db.query("""
+                SELECT org_id, env_id, requester_id, state FROM access_requests JOIN available_organisation_connections USING (issuer, org_id)
+                WHERE issuer = ? AND id = ?
+                """,
                 rs -> rs.next() ? new Reference(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
                 actor.issuer(), id);
         if (ref == null) throw new Missing();
@@ -151,7 +154,7 @@ class AccessRequests {
         transaction.executeWithoutResult(tx -> {
             // Reconnects invalidate the role check. Competing decisions must see the winning request state.
             String state = db.query("""
-                    SELECT r.state FROM access_requests r JOIN organisation_connections c USING (issuer, org_id)
+                    SELECT r.state FROM access_requests r JOIN available_organisation_connections c USING (issuer, org_id)
                     WHERE r.id = ? AND r.issuer = ? AND r.org_id = ? AND r.requester_id = ? AND c.active_attempt = ?
                     FOR SHARE OF c FOR UPDATE OF r
                     """, rs -> rs.next() ? rs.getString(1) : null, id, member.issuer(), member.org(), ref.requester(), member.activeAttempt());
@@ -171,7 +174,7 @@ class AccessRequests {
         final int pageSize = 12;
         var rows = db.query("""
                 SELECT r.id, r.label, r.requester_id, submission.recorded_at FROM access_requests r
-                JOIN organisation_connections c USING (issuer, org_id)
+                JOIN available_organisation_connections c USING (issuer, org_id)
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
                 WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = 'Pending' AND r.requester_id <> ?
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
@@ -206,7 +209,7 @@ class AccessRequests {
         return transaction.execute(tx -> {
             Request request = db.query("""
                     SELECT r.label, r.requester_id, r.reason, r.state FROM access_requests r
-                    JOIN organisation_connections c USING (issuer, org_id)
+                    JOIN available_organisation_connections c USING (issuer, org_id)
                     WHERE r.issuer = ? AND r.org_id = ? AND r.id = ? AND r.requester_id = ?
                     AND c.active_attempt = ? FOR SHARE OF r, c
                     """, rs -> rs.next() ? new Request(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,

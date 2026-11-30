@@ -541,6 +541,26 @@ class AccessRequestsPostgresIT {
                 .containsExactlyInAnyOrder(pending, approved);
     }
 
+    @Test
+    void restoredRequestsStayOutsideTheQueueDetailAndScheduledJobs() throws Exception {
+        Instant now = Instant.now().plusSeconds(5);
+        UUID pending = datedRequest("Pending", now.minus(Duration.ofDays(100)));
+        UUID expired = datedRequest("Closed", now.minus(Duration.ofDays(100)));
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ? AND org_id = ?", actor.issuer(), org);
+        var due = db.queryForObject("SELECT next_check_at FROM access_requests WHERE id = ?", java.sql.Timestamp.class, pending);
+        authorise(actor, ConnectionApi.Role.ADMIN);
+        assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
+        assertThatThrownBy(() -> requests.detail(actor, pending)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(AccessRequests.Missing.class);
+
+        worker(now).checkDue();
+        verify(connections, never()).checkGrant(anyString(), anyString(), anyString());
+        assertThat(db.queryForObject("SELECT next_check_at FROM access_requests WHERE id = ?", java.sql.Timestamp.class, pending)).isEqualTo(due);
+        new RequestRetention(db, Clock.fixed(now, ZoneOffset.UTC), actor.issuer(), Duration.ZERO).expire();
+        assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
+                .containsExactlyInAnyOrder(pending, expired);
+    }
+
     private UUID datedRequest(String state, Instant transitioned) {
         UUID id = UUID.randomUUID();
         db.update("""
