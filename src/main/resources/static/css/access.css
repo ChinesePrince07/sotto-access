@@ -47,3 +47,13 @@ p {
     padding: 0.5rem 1rem;
     font: inherit;
 }
+
+.publication textarea {
+    font: inherit;
+    resize: vertical;
+}
+
+.reason {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

@@ -3,13 +3,35 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title th:text="|${environment.label} · Sotto Access|"></title>
+    <title th:text="|${page.label} · Sotto Access|"></title>
     <link rel="stylesheet" href="/css/access.css">
 </head>
 <body>
 <main>
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
-    <h1 th:text="${environment.label}"></h1>
+    <h1 th:text="${page.label}"></h1>
+    <section th:if="${page.open != null}">
+        <p>Your request is <strong th:text="${page.open.state}"></strong>.</p>
+        <a th:href="@{/requests/{id}(id=${page.open.id})}">View your request</a>
+    </section>
+    <section th:if="${page.grantPresent}">
+        <p>You already have a grant for this environment.</p>
+        <a th:href="${page.environmentUrl}">Open in Sotto</a>
+    </section>
+    <section th:if="${!page.grantPresent and !page.reviewerAvailable}">
+        <p>Another admin or owner is needed to review your request.</p>
+        <p th:if="${page.canManageMembers}">Invite a teammate or appoint an existing member as an admin.
+            <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
+        <p th:unless="${page.canManageMembers}">Ask an organisation owner to appoint a reviewer.</p>
+    </section>
+    <form th:if="${page.canSubmit()}" method="post" class="publication"
+          th:action="@{/orgs/{org}/environments/{environment}/requests(org=${org},environment=${environment})}">
+        <label for="reason">Reason for requesting access (optional)</label>
+        <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
+        <p th:if="${page.problem}" role="alert" th:text="${page.problem}"></p>
+        <textarea id="reason" name="reason" rows="3" aria-describedby="reason-help" th:text="${reason}"></textarea>
+        <button type="submit">Request access for myself</button>
+    </form>
     <p>Share this page’s address with a member of your organisation.</p>
 </main>
 </body>

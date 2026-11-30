@@ -53,14 +53,6 @@ public class EnvironmentCatalogue {
         return new Page(List.copyOf(visible), member.scope().role().isAdminOrOwner(), rows.size() > PAGE_SIZE);
     }
 
-    Environment detail(SottoIdentity actor, String org, String environment) throws Failure {
-        Member member = connections.requireMember(org, actor);
-        if (!ConnectionApi.identifier(environment)) throw new Missing();
-        var entry = find(member, environment);
-        if (entry == null || !member.scope().ownsEnvironment(environment)) throw new Missing();
-        return entry;
-    }
-
     void publish(SottoIdentity actor, String org, String environment, String suppliedLabel) throws Failure {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");

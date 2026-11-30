@@ -59,13 +59,10 @@ class EnvironmentCataloguePostgresIT {
             assertThat(catalogue.list(alice, "team", 1).entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Payments staging"));
             assertThat(catalogue.list(alice, "team", 1).canPublish()).isFalse();
             assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "New")).isInstanceOf(AccessDeniedException.class);
-            assertThat(catalogue.detail(alice, "team", "env").label()).isEqualTo("Payments staging");
             when(member.ownsEnvironment("env")).thenReturn(false);
             assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
-            assertThatThrownBy(() -> catalogue.detail(alice, "team", "env")).isInstanceOf(EnvironmentCatalogue.Missing.class);
             when(member.ownsEnvironment("env")).thenThrow(mock(SottoClient.Failure.class));
             assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(SottoClient.Failure.class);
-            assertThatThrownBy(() -> catalogue.detail(alice, "team", "env")).isInstanceOf(SottoClient.Failure.class);
         }
     }
 

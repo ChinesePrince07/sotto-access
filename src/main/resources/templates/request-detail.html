@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Request history · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+    <script src="/js/request-link.js" defer></script>
+</head>
+<body>
+<main>
+    <h1 th:text="${detail.request.label}"></h1>
+    <dl>
+        <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
+        <dt>Requested by</dt><dd th:text="${detail.request.requester}"></dd>
+        <th:block th:if="${detail.request.reason != null}">
+            <dt>Reason</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
+        </th:block>
+    </dl>
+    <h2>Request history</h2>
+    <ol>
+        <li th:each="event : ${detail.history}">
+            <strong th:text="${event.state}"></strong> · <span th:text="${event.actor}"></span> ·
+            <time th:datetime="${event.at}" th:text="${#temporals.format(event.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+        </li>
+    </ol>
+    <p>You and current admins and owners of this organisation can open this link.</p>
+    <button id="copy-request" type="button" hidden>Copy request link</button>
+    <span id="copy-result" role="status"></span>
+    <noscript>Copy the address from your browser to share the request.</noscript>
+</main>
+</body>
+</html>
