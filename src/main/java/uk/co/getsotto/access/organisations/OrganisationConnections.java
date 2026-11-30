@@ -102,14 +102,18 @@ public class OrganisationConnections {
         } catch (CredentialKeys.KeyUnavailable failure) {
             // A restored database may be waiting for its matching operator key.
         }
-        db.update("UPDATE connection_attempts SET retry_at = now() + interval '1 minute' WHERE issuer = ? AND attempt_id = ?",
-                issuer, attempt.id());
+        defer(attempt);
         return State.UNAVAILABLE;
     }
 
     public static boolean ended(Failure failure) {
         return failure.kind() == Kind.FORBIDDEN || (failure.kind() == Kind.CONFLICT
                 && failure.code() != null && ENDED.contains(failure.code()));
+    }
+
+    private void defer(Attempt attempt) {
+        db.update("UPDATE connection_attempts SET retry_at = now() + interval '1 minute' WHERE issuer = ? AND attempt_id = ?",
+                issuer, attempt.id());
     }
 
     private void removeAttempt(Attempt attempt) {
@@ -166,6 +170,15 @@ public class OrganisationConnections {
                 SELECT org_id, attempt_id FROM connection_attempts
                 WHERE issuer = ? AND retry_at <= now() ORDER BY retry_at, attempt_id LIMIT 16
                 """, (rs, index) -> new Attempt(rs.getString(1), rs.getObject(2, UUID.class)), issuer);
-        due.forEach(this::resume);
+        for (var attempt : due) {
+            try {
+                resume(attempt);
+            } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException failure) {
+                // The failed transaction has rolled back. Give the other tenants in this batch a turn.
+                org.slf4j.LoggerFactory.getLogger(OrganisationConnections.class)
+                        .warn("Deferring organisation setup after a database failure for attempt {}", attempt.id());
+                defer(attempt);
+            }
+        }
     }
 }

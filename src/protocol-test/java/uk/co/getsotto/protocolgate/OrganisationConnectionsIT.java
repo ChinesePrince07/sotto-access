@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
@@ -65,7 +64,10 @@ class OrganisationConnectionsIT {
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(ACTIVE);
                 // Lose Access's local commit after Sotto has accepted confirmation.
                 db.execute("ALTER TABLE organisation_connections ADD CONSTRAINT lost_confirmation CHECK (active_attempt <> '" + rotation.id() + "')");
-                assertThatThrownBy(() -> service.resume(rotation)).isInstanceOf(DataIntegrityViolationException.class);
+                var healthy = service.stage(handoff(browser, bob, other, "rotate"));
+                service.retryPending();
+                assertThat(db.queryForObject("SELECT retry_at > now() FROM connection_attempts WHERE attempt_id = ?", Boolean.class, rotation.id())).isTrue();
+                assertThat(db.queryForObject("SELECT active_attempt FROM organisation_connections WHERE org_id = ?", UUID.class, other)).isEqualTo(healthy.id());
                 assertThat(db.queryForObject("SELECT verified FROM connection_attempts WHERE attempt_id = ?", Boolean.class, rotation.id())).isTrue();
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(UNAVAILABLE);
             }
@@ -75,7 +77,7 @@ class OrganisationConnectionsIT {
                 var db = app.getBean(JdbcTemplate.class);
                 db.execute("ALTER TABLE organisation_connections DROP CONSTRAINT lost_confirmation");
                 // Restore the earlier staged snapshot while Sotto still has the confirmed receipt.
-                db.update("UPDATE connection_attempts SET verified = false WHERE attempt_id = ?", rotation.id());
+                db.update("UPDATE connection_attempts SET verified = false, retry_at = now() WHERE attempt_id = ?", rotation.id());
                 service.retryPending();
                 assertThat(service.forMember(org, alice.identity())).isEqualTo(ACTIVE);
                 assertThat(service.resume(rotation)).isEqualTo(ACTIVE);
