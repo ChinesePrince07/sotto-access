@@ -34,7 +34,7 @@ class AccessRequests {
         public boolean canSubmit() { return open == null && !grantPresent && reviewerAvailable; }
     }
     record Request(String label, String requester, String reason, String state) {}
-    record Event(String state, String actor, Instant at) {}
+    record Event(String state, String actor, Instant at, String closureReason) {}
     record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl, URI membersUrl) {
         public boolean canReview() { return !mine && request.state().equals("Pending"); }
         public boolean canWithdraw() { return mine && Action.WITHDRAW.accepts(request.state()); }
@@ -212,8 +212,8 @@ class AccessRequests {
                     """, rs -> rs.next() ? new Request(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
                     actor.issuer(), ref.org(), id, ref.requester(), viewer.activeAttempt());
             if (request == null) throw new Missing();
-            var history = db.query("SELECT state, actor_id, recorded_at FROM request_history WHERE request_id = ? ORDER BY id",
-                    (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()), id);
+            var history = db.query("SELECT state, actor_id, recorded_at, closure_reason FROM request_history WHERE request_id = ? ORDER BY id",
+                    (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getString(4)), id);
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
                     organisation.resolve("environments/" + ref.env()), organisation.resolve("members"));
         });

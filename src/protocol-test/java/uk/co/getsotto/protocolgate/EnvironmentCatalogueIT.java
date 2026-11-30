@@ -145,6 +145,79 @@ class EnvironmentCatalogueIT {
         }
     }
 
+    @Test
+    void previewsAndConfirmsUnpublicationForTheCurrentOrganisation(@TempDir Path directory) throws Exception {
+        try (var pg = postgres(); var api = FIXTURE.httpClient(); var ownerWeb = browser(); var adminWeb = browser(); var memberWeb = browser()) {
+            pg.start();
+            try (var app = start(pg, keyring(directory))) {
+                Owner owner = login(api, "fixture-alice");
+                Owner admin = login(api, "fixture-bob");
+                Owner member = login(api, "fixture-teammate");
+                String org = createOrg(api, owner);
+                String otherOrg = createOrg(api, admin);
+                var connections = app.getBean(OrganisationConnections.class);
+                connections.resume(connections.stage(handoff(api, owner, org, "enable")));
+                connections.resume(connections.stage(handoff(api, admin, otherOrg, "enable")));
+                URI members = SOTTO.resolve("/orgs/" + org + "/members");
+                call(api, members, "POST", owner.cookie(), "{\"role\":\"admin\",\"user_id\":\"" + admin.identity().userId() + "\"}", 201);
+                call(api, members, "POST", owner.cookie(), "{\"role\":\"member\",\"user_id\":\"" + member.identity().userId() + "\"}", 201);
+                String env = createEnvironment(api, owner, org);
+                URI catalogue = SETUP.resolve("/orgs/" + org + "/environments");
+                URI shared = SETUP.resolve(catalogue.getPath() + "/" + env);
+                URI submit = SETUP.resolve(shared.getPath() + "/requests");
+                URI unpublish = SETUP.resolve(shared.getPath() + "/unpublish");
+                URI grant = SOTTO.resolve("/environments/" + env + "/grant");
+                String originalGrant = call(api, grant, "GET", owner.cookie(), null, 200).body();
+                String ownerToken = csrf(signInAt(ownerWeb, owner, catalogue).body());
+                assertThat(publish(ownerWeb, catalogue, ownerToken, env, "Staging").statusCode()).isEqualTo(303);
+                assertThat(request(ownerWeb, catalogue, null).body()).contains(unpublish.getPath());
+                String adminToken = csrf(signInAt(adminWeb, admin, shared).body());
+                URI approved = SETUP.resolve(location(submit(adminWeb, submit, adminToken, "release")));
+                assertThat(action(ownerWeb, approved, ownerToken, "approve").statusCode()).isEqualTo(303);
+                String memberToken = csrf(signInAt(memberWeb, member, shared).body());
+                URI pending = SETUP.resolve(location(submit(memberWeb, submit, memberToken, "")));
+
+                var preview = request(adminWeb, unpublish, null);
+                assertThat(preview.body()).contains("Unpublish Staging?", "<dt>Pending requests</dt><dd>1</dd>",
+                        "<dt>Approved requests</dt><dd>1</dd>");
+                var field = java.util.regex.Pattern.compile("name=\"version\" value=\"([0-9]+)\"").matcher(preview.body());
+                assertThat(field.find()).isTrue();
+                String version = field.group(1);
+                assertThat(confirm(ownerWeb, unpublish, "", version).statusCode()).isEqualTo(403);
+                assertThat(request(memberWeb, catalogue, null).body()).doesNotContain(unpublish.getPath());
+                call(api, SOTTO.resolve(members.getPath() + "/" + admin.identity().userId()), "POST", owner.cookie(),
+                        "{\"role\":\"member\",\"expected_role\":\"admin\"}", 200);
+                var denied = request(adminWeb, unpublish, null);
+                assertThat(denied.statusCode()).isEqualTo(403);
+                assertThat(denied.body()).doesNotContain("Staging", "Pending requests", "Approved requests");
+                assertThat(confirm(adminWeb, unpublish, adminToken, version).statusCode()).isEqualTo(403);
+                URI foreign = SETUP.resolve("/orgs/" + otherOrg + "/environments/" + env + "/unpublish");
+                assertThat(request(adminWeb, foreign, null).statusCode()).isEqualTo(404);
+                assertThat(confirm(adminWeb, foreign, adminToken, version).statusCode()).isEqualTo(404);
+
+                var confirmed = confirm(ownerWeb, unpublish, ownerToken, version);
+                assertThat(confirmed.statusCode()).isEqualTo(303);
+                assertThat(SETUP.resolve(location(confirmed))).isEqualTo(catalogue);
+                assertThat(request(ownerWeb, catalogue, null).body()).contains("Environment unpublished.").doesNotContain(shared.getPath());
+                assertThat(request(memberWeb, shared, null).statusCode()).isEqualTo(404);
+                assertThat(submit(memberWeb, submit, memberToken, "late").statusCode()).isEqualTo(404);
+                assertThat(request(adminWeb, approved, null).body()).contains("<dd>Closed</dd>", "<strong>Approved</strong>",
+                        "This environment is no longer accepting requests.");
+                assertThat(request(memberWeb, pending, null).body()).contains("<dd>Closed</dd>", "This environment is no longer accepting requests.");
+                assertThat(call(api, grant, "GET", owner.cookie(), null, 200).body()).isEqualTo(originalGrant);
+
+                assertThat(publish(ownerWeb, catalogue, ownerToken, env, "Staging again").statusCode()).isEqualTo(303);
+                assertThat(confirm(ownerWeb, unpublish, ownerToken, version).statusCode()).isEqualTo(404);
+                assertThat(request(memberWeb, shared, null).body()).contains("Staging again", "Request access for myself");
+                assertThat(request(adminWeb, approved, null).body()).contains("<h1>Staging</h1>", "<dd>Closed</dd>");
+            }
+        }
+    }
+
+    private static HttpResponse<String> confirm(HttpClient browser, URI uri, String csrf, String version) throws Exception {
+        return postForm(browser, uri, "version=" + encode(version) + "&_csrf=" + encode(csrf));
+    }
+
     private static void reviewWithNewAdmin(HttpClient api, Owner owner, URI members, URI detail, URI shared,
             HttpClient requester, String requesterToken) throws Exception {
         // Only the environment creator received a grant. This newly appointed reviewer has no environment key.

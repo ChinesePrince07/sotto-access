@@ -10,7 +10,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
-import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
@@ -63,16 +62,15 @@ public class EnvironmentCatalogue {
         // Recheck and lock the local connection only for the write, after all network calls.
         // An intervening disconnect or rotation requires a fresh authorisation decision.
         transaction.executeWithoutResult(tx -> {
-            boolean active = Boolean.TRUE.equals(db.query("""
-                    SELECT 1 FROM organisation_connections
-                    WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
-                    """, (java.sql.ResultSet rs) -> rs.next(), member.issuer(), member.org(), member.activeAttempt()));
-            if (!active) throw new MetadataUnavailable();
-            int inserted = db.update("""
+            connections.lockActive(member);
+            int published = db.update("""
                     INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (issuer, org_id, env_id) DO NOTHING
+                    ON CONFLICT (issuer, org_id, env_id) DO UPDATE
+                        SET published = true, label = excluded.label,
+                            publication_version = environment_publications.publication_version + 1
+                        WHERE NOT environment_publications.published
                     """, member.issuer(), member.org(), environment, label);
-            if (inserted == 0) {
+            if (published == 0) {
                 Environment existing = find(member, environment);
                 if (existing == null || !label.equals(existing.label())) throw new AlreadyPublished();
             }

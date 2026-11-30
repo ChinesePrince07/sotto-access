@@ -10,11 +10,14 @@
 <main>
     <a th:href="@{/orgs/{org}/connection(org=${org})}">Organisation connection</a>
     <h1>Requestable environments</h1>
+    <p th:if="${unpublished}" role="status">Environment unpublished. All outstanding requests have been closed.</p>
     <p th:if="${catalogue.canPublish}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
     <p th:if="${catalogue.entries.isEmpty()}">No published environments on this page.</p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
             <a th:href="@{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}" th:text="${entry.label}"></a>
+            <a th:if="${catalogue.canPublish}" th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id})}"
+               th:aria-label="|Unpublish ${entry.label}|">Unpublish</a>
         </li>
     </ul>
     <nav th:if="${page > 1 or catalogue.hasNext}" aria-label="Catalogue pages">

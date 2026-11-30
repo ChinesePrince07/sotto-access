@@ -110,3 +110,8 @@ The reviewer flow also posts an old review form after demotion and removal,
 then signs a newly appointed admin into the original link. This admin can
 decide without holding the environment key. The gate follows approval through
 the Sotto grant handoff, requester withdrawal and a new request that is declined.
+
+The unpublication flow checks the pending and approved counts, a manager losing
+their role after viewing the preview, and private request histories after
+closure. It reads the creator’s Sotto grant before and after confirmation and
+replays an old confirmation against a newly published environment.

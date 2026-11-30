@@ -38,6 +38,7 @@
         <li th:each="event : ${detail.history}">
             <strong th:text="${event.state}"></strong> · <span th:text="${event.actor}"></span> ·
             <time th:datetime="${event.at}" th:text="${#temporals.format(event.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+            <p th:if="${event.closureReason != null}" th:text="${event.closureReason}"></p>
         </li>
     </ol>
     <p>You and current admins and owners of this organisation can open this link.</p>

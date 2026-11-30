@@ -191,6 +191,15 @@ public class OrganisationConnections {
 
     public record Member(String issuer, String org, UUID activeAttempt, ConnectionApi.Membership scope) {}
 
+    /** Call within the publication transaction after completing any Sotto lookups. */
+    public void lockActive(Member member) {
+        boolean active = Boolean.TRUE.equals(db.query("""
+                SELECT 1 FROM organisation_connections
+                WHERE issuer = ? AND org_id = ? AND active_attempt = ? FOR SHARE
+                """, (ResultSet rs) -> rs.next(), member.issuer(), member.org(), member.activeAttempt()));
+        if (!active) throw new MetadataUnavailable();
+    }
+
     public record ReadinessCheck(UUID activeAttempt, Optional<ConnectionApi.Readiness> facts) {}
 
     public ReadinessCheck readiness(String org, SottoIdentity actor, String environment) {

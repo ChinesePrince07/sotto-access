@@ -9,6 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -20,11 +21,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -40,6 +43,8 @@ class AccessRequestsPostgresIT {
     private final String org = UUID.randomUUID().toString();
     private final UUID attempt = UUID.randomUUID();
     private AccessRequests requests;
+    private EnvironmentUnpublication publication;
+    private TransactionTemplate tx;
 
     @BeforeAll
     static void migrate() {
@@ -63,7 +68,9 @@ class AccessRequestsPostgresIT {
                 actor.issuer(), org);
         authorise(actor, ConnectionApi.Role.MEMBER);
         ready(true, false, true);
-        requests = new AccessRequests(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
+        tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        requests = new AccessRequests(connections, db, tx);
+        publication = new EnvironmentUnpublication(connections, db, tx);
     }
 
     private ConnectionApi.Membership authorise(SottoIdentity viewer, ConnectionApi.Role role) {
@@ -71,6 +78,12 @@ class AccessRequestsPostgresIT {
         when(membership.role()).thenReturn(role);
         when(connections.requireMember(org, viewer)).thenReturn(new OrganisationConnections.Member(actor.issuer(), org, attempt, membership));
         return membership;
+    }
+
+    private ConnectionApi.Membership publicationManager(SottoIdentity viewer, ConnectionApi.Role role) throws Failure {
+        var scope = authorise(viewer, role);
+        when(scope.ownsEnvironment("env")).thenReturn(true);
+        return scope;
     }
 
     private void ready(boolean member, boolean granted, boolean reviewer) throws Exception {
@@ -270,6 +283,144 @@ class AccessRequestsPostgresIT {
                 right.get(10, TimeUnit.SECONDS);
             }
         }
+    }
+
+    @Test
+    void unpublicationClosesOnlyOpenRequestsAndPreservesTheirHistory() throws Failure {
+        var manager = new SottoIdentity(actor.issuer(), "manager");
+        var role = publicationManager(manager, ConnectionApi.Role.ADMIN);
+        UUID declined = requests.submit(actor, org, "env", null).open().id();
+        requests.act(manager, declined, DECLINE);
+        UUID approved = requests.submit(actor, org, "env", "release").open().id();
+        requests.act(manager, approved, APPROVE);
+        var other = new SottoIdentity(actor.issuer(), "teammate");
+        when(connections.readiness(org, other, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt,
+                Optional.of(new ConnectionApi.Readiness(true, false, true))));
+        UUID pending = requests.submit(other, org, "env", null).open().id();
+        String otherOrg = UUID.randomUUID().toString();
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id, active_attempt, connection_id, key_id, credential)
+                SELECT issuer, ?, active_attempt, connection_id, key_id, credential FROM organisation_connections WHERE org_id=?
+                """, otherOrg, org);
+        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'env', 'Other team')",
+                actor.issuer(), otherOrg);
+        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, 'other', 'Other environment')",
+                actor.issuer(), org);
+        var eligible = new OrganisationConnections.ReadinessCheck(attempt, Optional.of(new ConnectionApi.Readiness(true, false, true)));
+        when(connections.readiness(otherOrg, actor, "env")).thenReturn(eligible);
+        when(connections.readiness(org, actor, "other")).thenReturn(eligible);
+        UUID otherTeam = requests.submit(actor, otherOrg, "env", null).open().id();
+        UUID otherEnv = requests.submit(actor, org, "other", null).open().id();
+
+        var preview = publication.preview(manager, org, "env");
+        assertThat(preview.pending()).isOne();
+        assertThat(preview.approved()).isOne();
+
+        when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
+        assertThatThrownBy(() -> publication.preview(manager, org, "env")).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> publication.confirm(manager, org, "env", preview.version())).isInstanceOf(AccessDeniedException.class);
+        when(role.role()).thenReturn(ConnectionApi.Role.OWNER);
+        publication.confirm(manager, org, "env", preview.version());
+        publication.confirm(manager, org, "env", preview.version());
+        assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> publication.preview(manager, org, "env")).isInstanceOf(AccessRequests.Missing.class);
+        assertThat(requests.detail(actor, otherTeam).request().state()).isEqualTo("Pending");
+        assertThat(requests.detail(actor, otherEnv).request().state()).isEqualTo("Pending");
+        var history = requests.detail(actor, approved);
+        assertThat(history.request().state()).isEqualTo("Closed");
+        assertThat(history.request().reason()).isEqualTo("release");
+        assertThat(history.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Closed");
+        assertThat(history.history().getLast().closureReason()).isEqualTo("This environment is no longer accepting requests.");
+        assertThat(history.history().getLast().actor()).isEqualTo(manager.userId());
+        assertThat(requests.detail(manager, pending).history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Closed");
+        assertThat(requests.detail(actor, declined).history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Declined");
+    }
+
+    @Test
+    void unpublicationRequiresCurrentEnvironmentOwnershipEvenAfterPreview() throws Failure {
+        var scope = publicationManager(actor, ConnectionApi.Role.OWNER);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        var preview = publication.preview(actor, org, "env");
+
+        when(scope.ownsEnvironment("env")).thenReturn(false);
+        assertThatThrownBy(() -> publication.preview(actor, org, "env")).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> publication.confirm(actor, org, "env", preview.version()))
+                .isInstanceOf(AccessRequests.Missing.class);
+
+        when(scope.ownsEnvironment("env")).thenThrow(mock(Failure.class));
+        assertThatThrownBy(() -> publication.preview(actor, org, "env"))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThatThrownBy(() -> publication.confirm(actor, org, "env", preview.version()))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+
+        doReturn(true).when(scope).ownsEnvironment("env");
+        assertThat(publication.preview(actor, org, "env")).isEqualTo(preview);
+        assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state).containsExactly("Pending");
+    }
+
+    @Test
+    void aFailedClosureEntryRollsBackBothUnpublicationAndRequestClosure() throws Failure {
+        publicationManager(actor, ConnectionApi.Role.OWNER);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        var preview = publication.preview(actor, org, "env");
+        db.execute("ALTER TABLE request_history ADD CONSTRAINT reject_closure CHECK (state <> 'Closed') NOT VALID");
+        try {
+            assertThatThrownBy(() -> publication.confirm(actor, org, "env", preview.version())).isInstanceOf(DataAccessException.class);
+            assertThat(publication.preview(actor, org, "env")).isEqualTo(preview);
+            assertThat(requests.detail(actor, id).request().state()).isEqualTo("Pending");
+        } finally {
+            db.execute("ALTER TABLE request_history DROP CONSTRAINT reject_closure");
+        }
+    }
+
+    @Test
+    void aSubmissionHoldingThePublicationLockIsIncludedInClosure() throws Exception {
+        var repeatable = new TransactionTemplate(tx.getTransactionManager());
+        repeatable.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        publication = new EnvironmentUnpublication(connections, db, repeatable);
+        publicationManager(actor, ConnectionApi.Role.OWNER);
+        var preview = publication.preview(actor, org, "env");
+        assertThat(preview.pending()).isZero();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            record Submitted(UUID id, Future<?> confirmation) {}
+            var winner = tx.execute(status -> {
+                UUID id = requests.submit(actor, org, "env", null).open().id();
+                var confirm = worker.submit(() -> publication.confirm(actor, org, "env", preview.version()));
+                awaitBlockedByThisTransaction();
+                return new Submitted(id, confirm);
+            });
+            winner.confirmation().get(10, TimeUnit.SECONDS);
+            assertThat(requests.detail(actor, winner.id()).history()).extracting(AccessRequests.Event::state)
+                    .containsExactly("Pending", "Closed");
+        }
+    }
+
+    @Test
+    void anUnpublicationHoldingThePublicationLockRejectsWaitingSubmissions() throws Exception {
+        publicationManager(actor, ConnectionApi.Role.OWNER);
+        var preview = publication.preview(actor, org, "env");
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var waiting = tx.execute(status -> {
+                publication.confirm(actor, org, "env", preview.version());
+                var submit = worker.submit(() -> requests.submit(actor, org, "env", null));
+                awaitBlockedByThisTransaction();
+                return submit;
+            });
+            assertThatThrownBy(() -> waiting.get(10, TimeUnit.SECONDS)).hasCauseInstanceOf(AccessRequests.Missing.class);
+        }
+        assertThat(db.queryForObject("SELECT count(*) FROM access_requests WHERE org_id=?", Integer.class, org)).isZero();
+    }
+
+    private void awaitBlockedByThisTransaction() {
+        var deadline = Instant.now().plusSeconds(10);
+        do {
+            boolean waiting = Boolean.TRUE.equals(db.queryForObject("""
+                    SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                    """, Boolean.class));
+            if (waiting) return;
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
+        } while (Instant.now().isBefore(deadline));
+        fail("Expected a second transaction to be waiting on the publication lock");
     }
 
     @Test

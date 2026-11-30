@@ -19,7 +19,7 @@ final class LoginBoundary extends OncePerRequestFilter {
             "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final String ORGANISATION = "/orgs/[A-Za-z0-9_-]{1,128}/";
     private static final Pattern ORGANISATION_PAGE = Pattern.compile(
-            ORGANISATION + "(?:connection|environments(?:/[A-Za-z0-9_-]{1,128})?)");
+            ORGANISATION + "(?:connection|environments(?:/[A-Za-z0-9_-]{1,128}(?:/unpublish)?)?)");
     private static final Pattern REVIEW_QUEUE = Pattern.compile(ORGANISATION + "reviews(?:[?]page=0*([1-9][0-9]{0,9}))?");
     private final SottoRegistration registration;
 

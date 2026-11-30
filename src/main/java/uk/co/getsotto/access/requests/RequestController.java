@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+import org.springframework.web.servlet.view.RedirectView;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 
@@ -23,12 +25,36 @@ class RequestController {
     private static final String ENVIRONMENT = "/orgs/{org}/environments/{environment}";
     private final AccessRequests requests;
 
-    RequestController(AccessRequests requests) { this.requests = requests; }
+    private final EnvironmentUnpublication unpublication;
+
+    RequestController(AccessRequests requests, EnvironmentUnpublication unpublication) {
+        this.requests = requests;
+        this.unpublication = unpublication;
+    }
 
     @GetMapping(ENVIRONMENT)
     String intake(@PathVariable String org, @PathVariable String environment,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
         return environmentPage(org, environment, requests.inspect(actor, org, environment), model);
+    }
+
+    @GetMapping(ENVIRONMENT + "/unpublish")
+    String previewUnpublication(@PathVariable String org, @PathVariable String environment,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        model.addAttribute("preview", unpublication.preview(actor, org, environment));
+        model.addAttribute("org", org);
+        model.addAttribute("environment", environment);
+        return "unpublish-environment";
+    }
+
+    @PostMapping(path = ENVIRONMENT + "/unpublish", consumes = "application/x-www-form-urlencoded")
+    RedirectView unpublish(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
+            @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
+        unpublication.confirm(actor, org, environment, version);
+        redirect.addFlashAttribute("unpublished", true);
+        var catalogue = new RedirectView("/orgs/" + org + "/environments", true);
+        catalogue.setStatusCode(HttpStatus.SEE_OTHER);
+        return catalogue;
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")

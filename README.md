@@ -122,6 +122,18 @@ the label. Each catalogue page shows up to 12 publications whose environments
 still belong to the organisation. The original project and environment names
 stay encrypted in Sotto.
 
+## Stop accepting requests
+
+From **Requestable environments**, an organisation owner or admin can choose
+**Unpublish** beside an environment. Check the pending and approved counts,
+then choose **Confirm unpublication**. Access closes all requests still open
+when you confirm, including requests submitted since you opened the preview.
+
+Members can follow their existing private request links to see the closure
+reason and any earlier review decision. Sotto grants stay in place. To accept
+new requests later, publish the environment again from the catalogue. Earlier
+requests keep their original labels and histories.
+
 ## Request access
 
 Open a published environment link and sign in with Sotto. If you already hold
