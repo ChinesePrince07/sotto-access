@@ -58,17 +58,34 @@ public class ConnectionApi {
         public boolean canPublish() { return this == OWNER || this == ADMIN; }
     }
 
+    public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
+
     /** Freshly verified for one request. The scoped credential stays inside this adapter. */
     public final class Membership {
         private final SottoClient.OrganisationCredential credential;
         private final Role role;
+        private final String user;
 
-        private Membership(SottoClient.OrganisationCredential credential, Role role) {
+        private Membership(SottoClient.OrganisationCredential credential, Role role, String user) {
             this.credential = credential;
             this.role = role;
+            this.user = user;
         }
 
         public Role role() { return role; }
+
+        public Optional<Readiness> readiness(String environment) throws SottoClient.Failure {
+            if (!identifier(environment)) throw new IllegalArgumentException("Invalid environment identifier");
+            JsonNode data;
+            try {
+                data = client.scopedGet(credential, "environments/" + environment + "/members/" + user + "/readiness", JsonNode.class);
+            } catch (SottoClient.Failure failure) {
+                if (failure.kind() == SottoClient.Kind.NOT_FOUND && "not_found".equals(failure.code())) return Optional.empty();
+                throw failure;
+            }
+            if (!fact(data, "environment_belongs")) throw invalid();
+            return Optional.of(new Readiness(fact(data, "member"), fact(data, "grant_present"), fact(data, "reviewer_available")));
+        }
 
         public boolean ownsEnvironment(String environment) throws SottoClient.Failure {
             if (!identifier(environment)) throw new IllegalArgumentException("Invalid environment identifier");
@@ -97,11 +114,17 @@ public class ConnectionApi {
             case "member" -> Role.MEMBER;
             default -> throw invalid();
         };
-        return Optional.of(new Membership(credential, current));
+        return Optional.of(new Membership(credential, current, user));
     }
 
     public static boolean identifier(String value) {
         return value != null && value.matches("[A-Za-z0-9_-]{1,128}");
+    }
+
+    private static boolean fact(JsonNode data, String field) throws SottoClient.Failure {
+        var value = data.path(field);
+        if (!value.isBoolean()) throw invalid();
+        return value.asBoolean();
     }
 
     private static UUID uuid(JsonNode data, String field) throws SottoClient.Failure {
