@@ -117,16 +117,63 @@ class EnvironmentCatalogueIT {
                         .doesNotContain("<b>handover</b>", "replacement", "someone-else");
                 assertThat(own.headers().firstValue("Cache-Control")).hasValueSatisfying(v -> assertThat(v).contains("no-store"));
                 assertThat(request(aliceWeb, shared, null).body()).contains(detail.getPath()).doesNotContain("<textarea");
+                URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
                 try (var fresh = browser()) {
-                    assertThat(signInAt(fresh, bob, detail).body()).contains("&lt;b&gt;handover&lt;/b&gt;");
+                    var queued = signInAt(fresh, bob, queue);
+                    assertThat(queued.body()).contains(detail.getPath(), "Private staging", alice.identity().userId());
                 }
+                var review = request(bobWeb, detail, null);
+                assertThat(review.body()).contains("&lt;b&gt;handover&lt;/b&gt;", "Approve request", "Decline request")
+                        .doesNotContain("Withdraw request");
+                String reviewToken = csrf(review.body());
+                assertThat(own.body()).contains("Withdraw request").doesNotContain("Approve request");
+                assertThat(action(aliceWeb, detail, token, "approve").statusCode()).isEqualTo(403);
+                assertThat(action(bobWeb, detail, reviewToken, "withdraw").statusCode()).isEqualTo(403);
                 call(api, role, "POST", alice.cookie(), "{\"role\":\"member\",\"expected_role\":\"admin\"}", 200);
                 assertPrivate(bobWeb, detail);
+                assertThat(action(bobWeb, detail, reviewToken, "approve").statusCode()).isEqualTo(404);
+                assertThat(request(bobWeb, queue, null).statusCode()).isEqualTo(403);
                 assertThat(request(aliceWeb, shared, null).body()).contains(detail.getPath(), "Another admin or owner");
+                assertThat(request(aliceWeb, detail, null).body()).contains("Your request is still pending", "Manage members in Sotto");
                 call(api, role, "DELETE", alice.cookie(), null, 200);
                 assertPrivate(bobWeb, detail);
+                assertThat(action(bobWeb, detail, reviewToken, "decline").statusCode()).isEqualTo(404);
+                reviewWithNewAdmin(api, alice, members, detail, shared, aliceWeb, token);
             }
         }
+    }
+
+    private static void reviewWithNewAdmin(HttpClient api, Owner owner, URI members, URI detail, URI shared,
+            HttpClient requester, String requesterToken) throws Exception {
+        // Only the environment creator received a grant. This newly appointed reviewer has no environment key.
+        Owner reviewer = login(api, "fixture-reviewer");
+        call(api, members, "POST", owner.cookie(), "{\"role\":\"admin\",\"user_id\":\"" + reviewer.identity().userId() + "\"}", 201);
+        try (var reviewerWeb = browser()) {
+            var page = signInAt(reviewerWeb, reviewer, detail);
+            String token = csrf(page.body());
+            assertThat(action(reviewerWeb, detail, "", "approve").statusCode()).isEqualTo(403);
+            var approved = action(reviewerWeb, detail, token, "approve");
+            assertThat(approved.statusCode()).isEqualTo(303);
+            assertThat(SETUP.resolve(location(approved))).isEqualTo(detail);
+            assertThat(action(reviewerWeb, detail, token, "decline").statusCode()).isEqualTo(303);
+            var handoff = request(reviewerWeb, detail, null);
+            assertThat(handoff.body()).contains("Awaiting grant in Sotto", reviewer.identity().userId(),
+                    SOTTO.resolve("/app" + shared.getPath()).toString()).doesNotContain("Approve request", "Declined");
+            assertThat(action(requester, detail, requesterToken, "withdraw").statusCode()).isEqualTo(303);
+            var withdrawn = request(requester, detail, null);
+            assertThat(withdrawn.body()).contains("<dd>Withdrawn</dd>", "<strong>Approved</strong>", "<strong>Withdrawn</strong>")
+                    .doesNotContain("Awaiting grant in Sotto", "Withdraw request");
+            var next = submit(requester, SETUP.resolve(shared.getPath() + "/requests"), requesterToken, "");
+            assertThat(next.statusCode()).isEqualTo(303);
+            URI second = SETUP.resolve(location(next));
+            assertThat(second).isNotEqualTo(detail);
+            assertThat(action(reviewerWeb, second, token, "decline").statusCode()).isEqualTo(303);
+            assertThat(request(requester, second, null).body()).contains("<dd>Declined</dd>").doesNotContain("Withdraw request");
+        }
+    }
+
+    private static HttpResponse<String> action(HttpClient browser, URI detail, String csrf, String choice) throws Exception {
+        return postForm(browser, detail.resolve(detail.getPath() + "/actions"), "action=" + encode(choice) + "&_csrf=" + encode(csrf));
     }
 
     private static void assertPrivate(HttpClient browser, URI detail) throws Exception {
