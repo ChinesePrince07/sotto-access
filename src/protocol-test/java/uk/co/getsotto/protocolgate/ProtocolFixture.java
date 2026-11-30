@@ -1,5 +1,6 @@
 package uk.co.getsotto.protocolgate;
 
+import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
@@ -36,7 +37,7 @@ record ProtocolFixture(URI issuer, URI callback, String clientId, ECKey deployme
             URI issuer = URI.create(metadata.required("issuer").asString());
             URI callback = URI.create(metadata.required("callback").asString());
             if (!"https".equals(issuer.getScheme()) || !"localhost".equals(issuer.getHost())
-                    || !"http".equals(callback.getScheme()) || !"127.0.0.1".equals(callback.getHost())
+                    || !List.of("https", "http").contains(callback.getScheme()) || !"127.0.0.1".equals(callback.getHost())
                     || callback.getPort() < 1 || !"/login/oauth2/code/sotto".equals(callback.getPath())) {
                 throw new IllegalArgumentException("Expected the loopback Sotto issuer and Spring callback");
             }
@@ -64,11 +65,17 @@ record ProtocolFixture(URI issuer, URI callback, String clientId, ECKey deployme
     }
 
     HttpClient httpClient() {
+        return httpClient(null);
+    }
+
+    HttpClient httpClient(CookieManager cookies) {
         // JSSE leaves SNI unset for localhost by default. The fixture Caddy instance
         // uses SNI to choose its certificate, so send it explicitly for the test.
         SSLParameters parameters = new SSLParameters();
         parameters.setServerNames(List.of(new SNIHostName(issuer.getHost())));
-        return HttpClient.newBuilder().sslParameters(parameters).connectTimeout(Duration.ofSeconds(5)).build();
+        var builder = HttpClient.newBuilder().sslParameters(parameters).connectTimeout(Duration.ofSeconds(5));
+        if (cookies != null) builder.cookieHandler(cookies);
+        return builder.build();
     }
 
     private static byte[] pem(Path path, String label) throws Exception {

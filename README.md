@@ -55,7 +55,7 @@ When the proxy connects to Spring over HTTP, configure Spring's forwarded header
 support (for example `SERVER_FORWARDHEADERSSTRATEGY=framework`), overwrite
 incoming forwarding headers at the proxy and restrict backend access to that
 proxy. The callback must match the configured public URL. The loopback gate
-uses an HTTP callback on 127.0.0.1 with a separate Sotto cookie host.
+uses an HTTPS callback on 127.0.0.1 with a separate Sotto cookie host.
 
 Choose **Sign in with Sotto** on the Access home page. Access starts an OIDC
 code exchange with S256 PKCE and authenticates to the pinned issuer with an

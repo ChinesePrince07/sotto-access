@@ -55,7 +55,9 @@ Use the revision in `contracts/sotto/revision` in a clean Sotto checkout. The
 runner compares the vendored OpenAPI fixture with the canonical file at that
 commit before starting PostgreSQL, Caddy and the production issuer. This mode
 enables mock GitHub sign-in in Sotto. Access runs its application security
-configuration and uses the generated deployment key and registered callback.
+configuration and uses the generated deployment key and an HTTPS callback on 127.0.0.1.
+The runner creates a temporary certificate for the callback. The sign-in test uses a cookie jar to
+exercise host isolation and secure cookie delivery over TLS.
 
 ```sh
 git -C /tmp/sotto-protocol-gate checkout --detach "$(cat contracts/sotto/revision)"

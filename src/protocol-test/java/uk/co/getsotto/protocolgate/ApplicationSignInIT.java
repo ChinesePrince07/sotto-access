@@ -1,5 +1,6 @@
 package uk.co.getsotto.protocolgate;
 
+import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.file.Path;
@@ -56,30 +57,32 @@ class ApplicationSignInIT {
         properties.add("access.sotto.callback", () -> FIXTURE.callback().toString());
         properties.add("access.sotto.private-key", key::toString);
         properties.add("access.sotto.public-key", () -> key.resolveSibling("deployment.pub.pem").toString());
+        properties.add("server.ssl.key-store", () -> Path.of(System.getProperty("sotto.protocol.callback-store")).toUri().toString());
+        properties.add("server.ssl.key-store-password", () -> "changeit");
         properties.add("server.address", FIXTURE.callback()::getHost);
         properties.add("server.port", FIXTURE.callback()::getPort);
     }
 
     @Test
     void signsInThroughCaddyAndReturnsOnlyToTheRequestedLocalPath(CapturedOutput output) throws Exception {
-        try (var browser = FIXTURE.httpClient()) {
+        try (var browser = FIXTURE.httpClient(new CookieManager()); var isolated = FIXTURE.httpClient()) {
             String sottoCookie = loginToSotto(browser);
-            var account = request(browser, FIXTURE.issuer().resolve("/auth/me"), sottoCookie);
+            var account = request(browser, FIXTURE.issuer().resolve("/auth/me"), null);
             String subject = ProtocolFixture.JSON.readTree(account.body()).required("user_id").asString();
             var attempt = begin(browser);
-            var authorised = request(browser, attempt.authorisation(), sottoCookie);
+            var authorised = request(browser, attempt.authorisation(), null);
             assertThat(authorised.statusCode()).isEqualTo(303);
             URI callback = location(authorised);
-            assertThat(request(browser, callback, null).statusCode()).isEqualTo(401);
-            var success = request(browser, callback, attempt.cookie());
+            assertThat(request(isolated, callback, null).statusCode()).isEqualTo(401);
+            var success = request(browser, callback, null);
             assertThat(success.statusCode()).isEqualTo(302);
             assertThat(ACCESS.resolve(location(success))).isEqualTo(ACCESS.resolve(RETURN));
             assertThat(success.headers().firstValue("Referrer-Policy")).contains("no-referrer");
-            String session = cookie(success, COOKIE);
+            String session = accessCookie(success);
             assertThat(session.equals(attempt.cookie())).isFalse();
-            assertThat(request(browser, ACCESS, session).body()).contains(subject, FIXTURE.issuer().toString(), "Sign out");
-            assertThat(request(browser, ACCESS, sottoCookie).body()).doesNotContain("Sign out");
-            assertThat(request(browser, ACCESS.resolve("/orgs/private"), session).statusCode()).isEqualTo(403);
+            assertThat(request(browser, ACCESS, null).body()).contains(subject, FIXTURE.issuer().toString(), "Sign out");
+            assertThat(request(isolated, ACCESS, sottoCookie).body()).doesNotContain("Sign out");
+            assertThat(request(browser, ACCESS.resolve("/orgs/private"), null).statusCode()).isEqualTo(403);
             for (String sensitive : List.of(query(callback).get("code"), query(callback).get("state"),
                     session, sottoCookie, "client_assertion=")) {
                 assertThat(output.getAll().contains(sensitive)).as("authentication material logged").isFalse();
@@ -178,7 +181,17 @@ class ApplicationSignInIT {
         assertThat(params.get("code_challenge_method")).isEqualTo("S256");
         assertThat(params.get("nonce")).isNotBlank();
         assertThat(params.get("redirect_uri")).isEqualTo(FIXTURE.callback().toString());
-        return new Attempt(authorisation, cookie(start, COOKIE));
+        return new Attempt(authorisation, accessCookie(start));
+    }
+
+    private static String accessCookie(java.net.http.HttpResponse<?> response) {
+        String header = response.headers().allValues("Set-Cookie").stream()
+                .filter(value -> value.startsWith(COOKIE + "=")).findFirst().orElseThrow();
+        var fields = java.util.Arrays.stream(header.split(";")).skip(1)
+                .map(value -> value.trim().toLowerCase(java.util.Locale.ROOT)).toList();
+        assertThat(fields).contains("secure", "httponly", "samesite=lax", "path=/")
+                .noneMatch(field -> field.startsWith("domain="));
+        return cookie(response, COOKIE);
     }
 
     private static String loginToSotto(HttpClient browser) throws Exception {

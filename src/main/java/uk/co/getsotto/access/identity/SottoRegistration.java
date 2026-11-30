@@ -19,8 +19,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties("access.sotto")
 public record SottoRegistration(URI issuer, URI callback, String clientId, Path privateKey, Path publicKey) {
     public SottoRegistration {
-        requireEndpoint(issuer, "/integrations/access/oidc", false);
-        requireEndpoint(callback, "/login/oauth2/code/sotto", true);
+        requireEndpoint(issuer, "/integrations/access/oidc");
+        requireEndpoint(callback, "/login/oauth2/code/sotto");
         if (issuer.getHost().equalsIgnoreCase(callback.getHost())) {
             throw new IllegalArgumentException("Access and Sotto require distinct cookie hosts");
         }
@@ -31,11 +31,10 @@ public record SottoRegistration(URI issuer, URI callback, String clientId, Path 
         Objects.requireNonNull(publicKey, "public key file required");
     }
 
-    private static void requireEndpoint(URI uri, String path, boolean allowLocalCallback) {
+    private static void requireEndpoint(URI uri, String path) {
         if (uri == null || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getRawQuery() != null
                 || uri.getRawFragment() != null || !path.equals(uri.getRawPath())
-                || !("https".equals(uri.getScheme()) || (allowLocalCallback && "http".equals(uri.getScheme())
-                && "127.0.0.1".equals(uri.getHost())))) {
+                || !"https".equals(uri.getScheme())) {
             throw new IllegalArgumentException("Invalid configured Sotto endpoint for " + path);
         }
     }

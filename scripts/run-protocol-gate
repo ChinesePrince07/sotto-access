@@ -7,12 +7,14 @@ access_checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 fixture_args=(--postgres-image "$postgres_image")
 maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
+callback_scheme=http
 test_class=SottoSignInIT
 if [[ ${1:-} == --application ]]; then
     shift
     sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
     features=e2e-mock-oauth
     fixture_args+=(--production-issuer)
+    callback_scheme=https
     test_class=ApplicationSignInIT
     maven_args+=("-Dit.test=$test_class")
 fi
@@ -79,6 +81,15 @@ printf 'Sotto fixture revision %s\n' "$sotto_revision"
 printf 'Access checkout revision %s\n' "$(git -C "$access_checkout" rev-parse HEAD)"
 cd -- "$access_checkout"
 
+if [[ "$callback_scheme" == https ]]; then
+    access_store="$scratch_dir/access.p12"
+    keytool -genkeypair -noprompt -alias access -keyalg EC -groupname secp256r1 \
+        -dname "CN=127.0.0.1" -ext "SAN=IP:127.0.0.1,DNS:localhost" -validity 1 \
+        -storetype PKCS12 -keystore "$access_store" -storepass changeit
+    keytool -exportcert -alias access -keystore "$access_store" -storepass changeit -file "$scratch_dir/access.cer"
+    maven_args+=("-Dsotto.protocol.callback-store=$access_store")
+fi
+
 for attempt in 1 2 3; do
     callback_port=$(python3 - <<'PY'
 import socket
@@ -93,7 +104,7 @@ PY
     : >"$fixture_log"
     "$sotto_checkout/scripts/access-protocol-fixture" \
         "${fixture_args[@]}" --server "$target_dir/debug/sotto-server" --caddy "$caddy" \
-        --callback "http://127.0.0.1:$callback_port/login/oauth2/code/sotto" >"$fixture_log" 2>&1 &
+        --callback "$callback_scheme://127.0.0.1:$callback_port/login/oauth2/code/sotto" >"$fixture_log" 2>&1 &
     fixture_pid=$!
     connection=''
     for _attempt in {1..600}; do
@@ -113,6 +124,11 @@ PY
     trust_store="$scratch_dir/trust-$attempt.p12"
     keytool -importcert -noprompt -alias sotto-fixture -file "$ca" \
         -storetype PKCS12 -keystore "$trust_store" -storepass changeit
+
+    if [[ "$callback_scheme" == https ]]; then
+        keytool -importcert -noprompt -alias access -file "$scratch_dir/access.cer" \
+            -keystore "$trust_store" -storepass changeit
+    fi
 
     report=target/failsafe-reports/TEST-uk.co.getsotto.protocolgate.$test_class.xml
     rm -f -- "$report"
