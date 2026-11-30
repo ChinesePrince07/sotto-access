@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="|${environment.label} · Sotto Access|"></title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
+    <h1 th:text="${environment.label}"></h1>
+    <p>Share this page’s address with a member of your organisation.</p>
+</main>
+</body>
+</html>

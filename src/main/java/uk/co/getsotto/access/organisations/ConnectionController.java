@@ -131,6 +131,7 @@ class ConnectionController {
             HttpServletResponse response, Model model) {
         var state = connections.forMember(org, actor);
         model.addAttribute("connectionView", true);
+        model.addAttribute("org", org);
         if (state == OrganisationConnections.State.FORBIDDEN) response.setStatus(403);
         if (state == OrganisationConnections.State.UNAVAILABLE) response.setStatus(503);
         return result(state, null, model);

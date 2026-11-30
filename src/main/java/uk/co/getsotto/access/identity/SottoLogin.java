@@ -112,7 +112,9 @@ class SottoLogin {
         var sessions = new HttpSessionSecurityContextRepository();
         http.authorizeHttpRequests(routes -> routes
                 .requestMatchers("/access/setup", "/access/setup/retry", "/access/setup/results/{id}", "/js/access-setup.js").permitAll()
-                .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection").authenticated());
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection",
+                        "/orgs/{org}/environments", "/orgs/{org}/environments/{env}").authenticated()
+                .requestMatchers(org.springframework.http.HttpMethod.POST, "/orgs/{org}/environments").authenticated());
         return BrowserSecurity.publicShell(http)
                 .securityContext(context -> context.securityContextRepository(sessions))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, failure) -> {
