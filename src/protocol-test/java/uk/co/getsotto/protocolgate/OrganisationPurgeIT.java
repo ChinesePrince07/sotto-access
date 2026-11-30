@@ -6,10 +6,15 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient;
@@ -51,14 +56,29 @@ class OrganisationPurgeIT {
             call(browser, SOTTO.resolve("/orgs/" + removed + "/deletion"), "POST", owner.cookie(),
                     "{\"confirm_org_id\":\"" + removed + "\",\"acknowledge_subscription_cancellation\":true}", 202);
             completeFixtureDeletion(removed);
-            // The upstream fixture just advanced past its recovery window. Make Access's poll due for the same elapsed time.
             var local = new JdbcTemplate(new DriverManagerDataSource("jdbc:postgresql://" + pg.getHost() + ":" +
                     pg.getMappedPort(5432) + "/sotto_access?currentSchema=access", "sotto_access", "fixture"));
             assertRecords(local, removed, removedRequest, 1);
-            local.update("UPDATE organisation_connections SET next_lifecycle_check = now() WHERE org_id = ?", removed);
+            local.update("UPDATE organisation_connections SET next_lifecycle_check = 'infinity' WHERE org_id = ?", removed);
 
             try (var app = start(pg, keys)) {
                 var db = app.getBean(JdbcTemplate.class);
+                app.getBean(TransactionTemplate.class).executeWithoutResult(tx -> {
+                    // Hold a setup lock so the scheduled purge waits, as it would during a slow redemption.
+                    db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", (rs, i) -> 0, FIXTURE.issuer().toString());
+                    local.update("UPDATE organisation_connections SET next_lifecycle_check = now() WHERE org_id = ?", removed);
+                    await().pollInSameThread().atMost(Duration.ofSeconds(45)).until(() -> db.queryForObject("""
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+                                AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                            """, Boolean.class));
+                    var shared = app.getBean("taskScheduler", ThreadPoolTaskScheduler.class);
+                    var bothRunning = new CyclicBarrier(2);
+                    Callable<Integer> job = () -> bothRunning.await(5, TimeUnit.SECONDS);
+                    var recovery = shared.submit(job);
+                    var retention = shared.submit(job);
+                    assertThat(recovery).succeedsWithin(Duration.ofSeconds(8));
+                    assertThat(retention).succeedsWithin(Duration.ofSeconds(8));
+                });
                 await().atMost(Duration.ofSeconds(45)).until(() -> db.queryForObject(
                         "SELECT count(*) FROM organisation_connections WHERE org_id = ?", Integer.class, removed) == 0);
                 assertRecords(db, removed, removedRequest, 0);

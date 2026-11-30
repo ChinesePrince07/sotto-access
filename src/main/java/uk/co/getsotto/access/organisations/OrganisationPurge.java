@@ -32,7 +32,7 @@ class OrganisationPurge {
 
     private record Due(String org, boolean confirmed) {}
 
-    @Scheduled(fixedDelay = 10_000, initialDelay = 5000)
+    @Scheduled(scheduler = "organisationPurgeScheduler", fixedDelay = 10_000, initialDelay = 5000)
     void checkDue() {
         for (int i = 0; i < 16; i++) {
             Due due = claim();

@@ -210,7 +210,9 @@ When Sotto reports a completed purge, Access disables the local connection
 and records the confirmation before removing publications, requests, history
 and connection credentials from its database. An interrupted cleanup resumes
 from that confirmation. Each organisation normally becomes due for a status
-check every 15 minutes. The worker handles up to 16 due organisations per scan.
+check every 15 minutes. The worker handles up to 16 due organisations per scan
+on its own scheduler so slow status checks leave the shared workers available
+for request reconciliation, retention and setup recovery.
 
 ## Licence
 

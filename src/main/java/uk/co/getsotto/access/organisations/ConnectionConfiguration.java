@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoRegistration;
 import uk.co.getsotto.access.sotto.ConnectionApi;
@@ -16,6 +17,13 @@ import uk.co.getsotto.access.sotto.ConnectionApi;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class ConnectionConfiguration {
+    @Bean(defaultCandidate = false)
+    ThreadPoolTaskScheduler organisationPurgeScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("organisation-purge-");
+        return scheduler;
+    }
+
     @Bean
     OrganisationConnections organisationConnections(SottoRegistration config, JdbcTemplate db, TransactionTemplate tx,
             ConnectionApi api, @Value("${access.connections.key-file}") Path keyFile) throws IOException {
