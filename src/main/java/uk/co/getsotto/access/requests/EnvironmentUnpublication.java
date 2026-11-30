@@ -9,7 +9,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
@@ -32,6 +34,11 @@ class EnvironmentUnpublication {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Publication management requires an admin or owner");
         if (!ConnectionApi.identifier(env)) throw new AccessRequests.Missing();
+        try {
+            if (!member.scope().ownsEnvironment(env)) throw new AccessRequests.Missing();
+        } catch (Failure failure) {
+            throw new MetadataUnavailable();
+        }
         return member;
     }
 

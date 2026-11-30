@@ -27,6 +27,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -77,6 +78,12 @@ class AccessRequestsPostgresIT {
         when(membership.role()).thenReturn(role);
         when(connections.requireMember(org, viewer)).thenReturn(new OrganisationConnections.Member(actor.issuer(), org, attempt, membership));
         return membership;
+    }
+
+    private ConnectionApi.Membership publicationManager(SottoIdentity viewer, ConnectionApi.Role role) throws Failure {
+        var scope = authorise(viewer, role);
+        when(scope.ownsEnvironment("env")).thenReturn(true);
+        return scope;
     }
 
     private void ready(boolean member, boolean granted, boolean reviewer) throws Exception {
@@ -279,9 +286,9 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
-    void unpublicationClosesOnlyOpenRequestsAndPreservesTheirHistory() {
+    void unpublicationClosesOnlyOpenRequestsAndPreservesTheirHistory() throws Failure {
         var manager = new SottoIdentity(actor.issuer(), "manager");
-        var role = authorise(manager, ConnectionApi.Role.ADMIN);
+        var role = publicationManager(manager, ConnectionApi.Role.ADMIN);
         UUID declined = requests.submit(actor, org, "env", null).open().id();
         requests.act(manager, declined, DECLINE);
         UUID approved = requests.submit(actor, org, "env", "release").open().id();
@@ -330,8 +337,30 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
-    void aFailedClosureEntryRollsBackBothUnpublicationAndRequestClosure() {
-        authorise(actor, ConnectionApi.Role.OWNER);
+    void unpublicationRequiresCurrentEnvironmentOwnershipEvenAfterPreview() throws Failure {
+        var scope = publicationManager(actor, ConnectionApi.Role.OWNER);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        var preview = publication.preview(actor, org, "env");
+
+        when(scope.ownsEnvironment("env")).thenReturn(false);
+        assertThatThrownBy(() -> publication.preview(actor, org, "env")).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> publication.confirm(actor, org, "env", preview.version()))
+                .isInstanceOf(AccessRequests.Missing.class);
+
+        when(scope.ownsEnvironment("env")).thenThrow(mock(Failure.class));
+        assertThatThrownBy(() -> publication.preview(actor, org, "env"))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThatThrownBy(() -> publication.confirm(actor, org, "env", preview.version()))
+                .isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+
+        doReturn(true).when(scope).ownsEnvironment("env");
+        assertThat(publication.preview(actor, org, "env")).isEqualTo(preview);
+        assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state).containsExactly("Pending");
+    }
+
+    @Test
+    void aFailedClosureEntryRollsBackBothUnpublicationAndRequestClosure() throws Failure {
+        publicationManager(actor, ConnectionApi.Role.OWNER);
         UUID id = requests.submit(actor, org, "env", null).open().id();
         var preview = publication.preview(actor, org, "env");
         db.execute("ALTER TABLE request_history ADD CONSTRAINT reject_closure CHECK (state <> 'Closed') NOT VALID");
@@ -349,7 +378,7 @@ class AccessRequestsPostgresIT {
         var repeatable = new TransactionTemplate(tx.getTransactionManager());
         repeatable.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         publication = new EnvironmentUnpublication(connections, db, repeatable);
-        authorise(actor, ConnectionApi.Role.OWNER);
+        publicationManager(actor, ConnectionApi.Role.OWNER);
         var preview = publication.preview(actor, org, "env");
         assertThat(preview.pending()).isZero();
         try (var worker = Executors.newSingleThreadExecutor()) {
@@ -368,7 +397,7 @@ class AccessRequestsPostgresIT {
 
     @Test
     void anUnpublicationHoldingThePublicationLockRejectsWaitingSubmissions() throws Exception {
-        authorise(actor, ConnectionApi.Role.OWNER);
+        publicationManager(actor, ConnectionApi.Role.OWNER);
         var preview = publication.preview(actor, org, "env");
         try (var worker = Executors.newSingleThreadExecutor()) {
             var waiting = tx.execute(status -> {
