@@ -109,6 +109,14 @@ class SottoLogin {
         var sessions = new HttpSessionSecurityContextRepository();
         return BrowserSecurity.publicShell(http)
                 .securityContext(context -> context.securityContextRepository(sessions))
+                .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, failure) -> {
+                    String path = request.getRequestURI();
+                    if ("GET".equals(request.getMethod()) && LoginBoundary.allowed(path)) {
+                        response.sendRedirect("/oauth2/authorization/sotto?returnTo=" + path);
+                    } else {
+                        response.sendError(401);
+                    }
+                }))
                 .addFilterBefore(new LoginBoundary(config), OAuth2AuthorizationRequestRedirectFilter.class)
                 .oauth2Login(login -> login.loginPage("/").authorizedClientRepository(tokens)
                         .authorizationEndpoint(endpoint -> endpoint.authorizationRequestRepository(new LoginAttempts()))

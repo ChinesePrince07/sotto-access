@@ -62,7 +62,7 @@ code exchange with S256 PKCE and authenticates to the pinned issuer with an
 ES256 client assertion. Its host-only session cookie identifies the validated
 issuer and user ID. Use the sign out form to end the Access session.
 
-For request links, send the browser to `/oauth2/authorization/sotto` with a
+Opening a request link while signed out starts sign-in for its local path. To start sign-in explicitly, send the browser to `/oauth2/authorization/sotto` with a
 URL-encoded `returnTo` of `/` or `/requests/{lowercase-uuid}`. The destination
 is bound to that browser's sign-in attempt. Request detail pages and their
 membership checks arrive with the request workflow. The public shell and health

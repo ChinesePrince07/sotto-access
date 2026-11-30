@@ -149,7 +149,12 @@ class ApplicationSignInIT {
     private record Attempt(URI authorisation, String cookie) {}
 
     private static Attempt begin(HttpClient browser) throws Exception {
-        var start = request(browser, ACCESS.resolve("/oauth2/authorization/sotto?returnTo=" + encode(RETURN)), null);
+        var signedOut = request(browser, ACCESS.resolve(RETURN), null);
+        assertThat(signedOut.statusCode()).isEqualTo(302);
+        URI login = ACCESS.resolve(location(signedOut));
+        assertThat(login.getPath()).isEqualTo("/oauth2/authorization/sotto");
+        assertThat(query(login).get("returnTo")).isEqualTo(RETURN);
+        var start = request(browser, login, null);
         assertThat(start.statusCode()).isEqualTo(302);
         URI authorisation = location(start);
         Map<String, String> params = query(authorisation);
