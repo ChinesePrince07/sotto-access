@@ -11,7 +11,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.TransactionException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -109,7 +111,13 @@ class ConnectionController {
     }
 
     private String complete(Receipt receipt, HttpSession session, HttpServletResponse response) {
-        var state = connections.resume(receipt.attempt());
+        OrganisationConnections.State state;
+        try {
+            state = connections.resume(receipt.attempt());
+        } catch (DataAccessException | TransactionException failure) {
+            // The receipt was saved before confirmation. A fresh request or the worker can resume it.
+            state = OrganisationConnections.State.UNAVAILABLE;
+        }
         synchronized (WebUtils.getSessionMutex(session)) {
             var recent = receipts(session);
             recent.replace(receipt.attempt().id(), new Receipt(receipt.fingerprint(), receipt.attempt(), state));

@@ -165,6 +165,9 @@ public class OrganisationConnections {
             UUID receipt = sotto.confirm(attempt.id(), token);
             return receipt.equals(current.connection()) ? State.ACTIVE : State.UNAVAILABLE;
         } catch (Failure failure) {
+            // A first setup which ended before confirmation has neither a local credential
+            // nor a prior link in Sotto. There is no local attempt left for the browser to retry.
+            if (current == null && failure.kind() == Kind.NOT_FOUND) return State.RESTART;
             return ended(failure) ? State.RESTART : State.UNAVAILABLE;
         } catch (CredentialKeys.KeyUnavailable failure) {
             return State.UNAVAILABLE;
