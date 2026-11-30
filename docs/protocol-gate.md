@@ -99,3 +99,9 @@ It creates environments in two organisations, publishes an explicit label,
 opens a shared link through sign in and changes the publisher’s role and
 membership while their session remains open. The final checks withhold labels
 when Sotto rejects the organisation credential.
+
+The same gate exercises request intake. It submits from the published page,
+rechecks eligibility after the only other reviewer loses their role, and opens
+a private request link through a fresh Sotto sign in. It verifies that losing
+the reviewer role removes access to another member’s request, including when
+the viewer owns another organisation.

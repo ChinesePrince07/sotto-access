@@ -1,6 +1,6 @@
 # Sotto Access
 
-An open-source companion service for requesting and reviewing access to [Sotto](https://github.com/getsotto/sotto) environments. Sotto Access will own requests and review history. Sotto owns identity, organisation membership, and environment grants.
+An open-source companion service for requesting and reviewing access to [Sotto](https://github.com/getsotto/sotto) environments. Sotto Access records requests and their history. Sotto owns identity, organisation membership, and environment grants.
 
 The project is in early development. Spring Boot 4.2.0 serves a Thymeleaf browser shell and a health endpoint. Flyway migrates the Access schema on startup.
 
@@ -121,6 +121,21 @@ page after sign in, and Access checks current membership before displaying
 the label. Each catalogue page shows up to 12 publications whose environments
 still belong to the organisation. The original project and environment names
 stay encrypted in Sotto.
+
+## Request access
+
+Open a published environment link and sign in with Sotto. If you already hold
+a grant, choose **Open in Sotto**. If nobody else can review, the page links
+to Sotto so an organisation owner or admin can appoint a reviewer.
+
+Choose **Request access for myself** to submit. The optional reason accepts
+up to 500 characters and is visible to you and the organisation’s current
+owners and admins. Keep credentials and other secrets out of it.
+
+The request opens with **Pending** status and a dated history entry. Use
+**Copy request link** to share it with a reviewer. Returning to the published
+environment also shows a link to your open request. Access checks current
+membership when someone opens the private link.
 
 ## Licence
 
