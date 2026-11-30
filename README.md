@@ -186,6 +186,34 @@ A slow upstream or a backlog can extend
 the wait. Warnings report how many lookups were unavailable and how long the
 oldest checked request was overdue.
 
+## History retention
+
+Self hosted Access keeps a request for 90 days after its terminal history
+entry. This applies to declined, withdrawn, fulfilled and closed requests,
+including **Access already granted**. Pending and approved requests stay open.
+The same retention period applies after an organisation disconnects.
+
+Set `ACCESS_HISTORY_RETENTION` to a duration such as `30d` to change the
+period. The next expiry scan applies the setting to existing history.
+With `0s`, every terminal request is eligible at the next scan. Access
+checks the configured issuer once a minute and removes up to 256 eligible
+requests per scan, including their reasons and history entries.
+
+## Permanent organisation deletion
+
+Access uses its deployment signing key to check Sotto for permanent deletion,
+including for organisations whose connection credentials were revoked. A
+disconnect pauses access. A pending deletion or unavailable status preserves
+the organisation’s records under the normal history retention policy.
+
+When Sotto reports a completed purge, Access disables the local connection
+and records the confirmation before removing publications, requests, history
+and connection credentials from its database. An interrupted cleanup resumes
+from that confirmation. Each organisation normally becomes due for a status
+check every 15 minutes. The worker handles up to 16 due organisations per scan
+on its own scheduler so slow status checks leave the shared workers available
+for request reconciliation, retention and setup recovery.
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).

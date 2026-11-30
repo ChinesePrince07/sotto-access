@@ -2,25 +2,27 @@ package uk.co.getsotto.access.organisations;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Clock;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoRegistration;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
-@EnableScheduling
 class ConnectionConfiguration {
-    @Bean
-    Clock clock() { return Clock.systemUTC(); }
+    @Bean(defaultCandidate = false)
+    ThreadPoolTaskScheduler organisationPurgeScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setThreadNamePrefix("organisation-purge-");
+        return scheduler;
+    }
 
     @Bean
     OrganisationConnections organisationConnections(SottoRegistration config, JdbcTemplate db, TransactionTemplate tx,

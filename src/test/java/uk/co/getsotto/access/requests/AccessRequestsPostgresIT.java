@@ -512,6 +512,51 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void historyExpiresFromTheTerminalEventEvenWhenTheOrganisationIsDisconnected() {
+        Instant now = Instant.parse("2026-10-01T12:00:00Z");
+        var clock = Clock.fixed(now, ZoneOffset.UTC);
+        Instant boundary = now.minus(Duration.ofDays(90));
+        var expired = List.of("Declined", "Withdrawn", "Fulfilled", "Access already granted", "Closed").stream()
+                .map(state -> datedRequest(state, boundary)).toList();
+        UUID recent = datedRequest("Closed", boundary.plusSeconds(1));
+        UUID pending = datedRequest("Pending", boundary);
+        UUID approved = datedRequest("Approved", boundary);
+        db.update("""
+                UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL, key_id = NULL, credential = NULL
+                WHERE issuer = ? AND org_id = ?
+                """, actor.issuer(), org);
+
+        new RequestRetention(db, clock, "another issuer", Duration.ZERO).expire();
+        assertThat(db.queryForObject("SELECT count(*) FROM access_requests WHERE org_id = ?", Integer.class, org)).isEqualTo(8);
+        new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(90)).expire();
+        for (UUID id : expired) {
+            assertThat(db.queryForObject("SELECT count(*) FROM request_history WHERE request_id = ?", Integer.class, id)).isZero();
+        }
+        assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
+                .containsExactlyInAnyOrder(pending, approved, recent);
+        var shorter = new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(30));
+        shorter.expire();
+        shorter.expire();
+        assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
+                .containsExactlyInAnyOrder(pending, approved);
+    }
+
+    private UUID datedRequest(String state, Instant transitioned) {
+        UUID id = UUID.randomUUID();
+        db.update("""
+                INSERT INTO access_requests (id, issuer, org_id, env_id, requester_id, label, reason, state)
+                VALUES (?, ?, ?, 'env', ?, 'Payments', 'release notes', ?)
+                """, id, actor.issuer(), org, id.toString(), state);
+        db.update("INSERT INTO request_history (request_id, state, actor_id, recorded_at) VALUES (?, 'Pending', ?, ?)",
+                id, id.toString(), java.sql.Timestamp.from(transitioned.minus(Duration.ofDays(300))));
+        if (!state.equals("Pending")) {
+            db.update("INSERT INTO request_history (request_id, state, actor_id, recorded_at) VALUES (?, ?, 'fixture', ?)",
+                    id, state, java.sql.Timestamp.from(transitioned));
+        }
+        return id;
+    }
+
+    @Test
     void rollsBackTheRequestWhenItsFirstHistoryEntryFails() {
         db.execute("ALTER TABLE request_history ADD CONSTRAINT deny_initial_entry CHECK (false) NOT VALID");
         try {

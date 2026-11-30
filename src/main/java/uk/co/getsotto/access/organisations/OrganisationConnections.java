@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
@@ -42,17 +43,22 @@ public class OrganisationConnections {
         this.sotto = sotto;
     }
 
+    @Transactional(rollbackFor = Failure.class)
     public Attempt stage(String code) throws Failure {
+        // The organisation is unknown until redemption returns. Concurrent setups share this lock.
+        db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", (rs, i) -> 0, issuer);
         var stage = sotto.redeem(code);
         var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
-        transaction.executeWithoutResult(tx -> {
-            db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                    issuer, stage.org());
-            db.update("""
-                    INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
-                    VALUES (?, ?, ?, ?, ?)
-                    """, issuer, stage.org(), stage.attempt(), sealed.keyId(), sealed.bytes());
-        });
+        // Lock an existing parent as well as a new one until the attempt is attached.
+        // A concurrent final rejection may otherwise discard an empty first setup between the two writes.
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?)
+                ON CONFLICT (issuer, org_id) DO UPDATE SET org_id = EXCLUDED.org_id
+                """, issuer, stage.org());
+        db.update("""
+                INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
+                VALUES (?, ?, ?, ?, ?)
+                """, issuer, stage.org(), stage.attempt(), sealed.keyId(), sealed.bytes());
         return new Attempt(stage.org(), stage.attempt());
     }
 
@@ -86,6 +92,10 @@ public class OrganisationConnections {
                 }
                 db.update("UPDATE connection_attempts SET verified = true WHERE issuer = ? AND attempt_id = ?",
                         issuer, attempt.id());
+                db.update("""
+                        UPDATE organisation_connections SET next_lifecycle_check = now()
+                        WHERE issuer = ? AND org_id = ? AND next_lifecycle_check IS NULL
+                        """, issuer, attempt.org());
                 return null;
             }
             if (!confirm) return null;
@@ -100,6 +110,14 @@ public class OrganisationConnections {
         } catch (Failure failure) {
             if (ended(failure)) {
                 removeAttempt(attempt);
+                // Before verification there is no prior link for a signed status lookup.
+                // Only discard the empty setup record. A previously verified or migrated tenant stays scheduled.
+                db.update("""
+                        DELETE FROM organisation_connections c WHERE c.issuer = ? AND c.org_id = ?
+                        AND c.next_lifecycle_check IS NULL AND c.active_attempt IS NULL AND NOT c.purge_confirmed
+                        AND NOT EXISTS (SELECT FROM connection_attempts a WHERE (a.issuer, a.org_id) = (c.issuer, c.org_id))
+                        AND NOT EXISTS (SELECT FROM environment_publications p WHERE (p.issuer, p.org_id) = (c.issuer, c.org_id))
+                        """, issuer, attempt.org());
                 return State.RESTART;
             }
         } catch (CredentialKeys.KeyUnavailable failure) {
@@ -125,7 +143,7 @@ public class OrganisationConnections {
 
     private boolean lockTenant(String org) {
         return Boolean.TRUE.equals(db.query("""
-                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? FOR UPDATE
+                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? AND NOT purge_confirmed FOR UPDATE
                 """, (ResultSet rs) -> rs.next(), issuer, org));
     }
 
@@ -157,9 +175,13 @@ public class OrganisationConnections {
         if (current != null && !attempt.id().equals(current.attempt())) return State.RESTART;
         try {
             var lifecycle = sotto.lifecycle(attempt.org());
-            if (lifecycle == ConnectionApi.Lifecycle.DISCONNECTED || lifecycle == ConnectionApi.Lifecycle.PURGED) {
+            if (lifecycle == ConnectionApi.Lifecycle.PURGED) {
+                OrganisationPurge.confirm(db, issuer, attempt.org());
+                return State.RESTART;
+            }
+            if (lifecycle == ConnectionApi.Lifecycle.DISCONNECTED) {
                 if (current != null) clear(attempt.org(), current);
-                return lifecycle == ConnectionApi.Lifecycle.DISCONNECTED ? State.PAUSED : State.RESTART;
+                return State.PAUSED;
             }
             if (current == null) return State.RESTART;
             if (lifecycle != ConnectionApi.Lifecycle.CONNECTED) return State.UNAVAILABLE;
@@ -236,7 +258,11 @@ public class OrganisationConnections {
         if (current == null) throw denied();
         try {
             switch (sotto.lifecycle(org)) {
-                case DISCONNECTED, PURGED -> {
+                case PURGED -> {
+                    OrganisationPurge.confirm(db, issuer, org);
+                    throw denied();
+                }
+                case DISCONNECTED -> {
                     clear(org, current);
                     throw denied();
                 }
