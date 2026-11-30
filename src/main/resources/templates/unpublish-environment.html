@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Unpublish environment · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1 th:text="|Unpublish ${preview.label}?|"></h1>
+    <p>New requests will stop and all requests still open when you confirm will close.</p>
+    <dl>
+        <dt>Pending requests</dt><dd th:text="${preview.pending}"></dd>
+        <dt>Approved requests</dt><dd th:text="${preview.approved}"></dd>
+    </dl>
+    <p>Requesters can still read their history. Existing Sotto grants stay in place.</p>
+    <form method="post" th:action="@{/orgs/{org}/environments/{env}/unpublish(org=${org},env=${environment})}">
+        <input type="hidden" name="version" th:value="${preview.version}">
+        <button type="submit">Confirm unpublication</button>
+        <a th:href="@{/orgs/{org}/environments(org=${org})}">Cancel</a>
+    </form>
+</main>
+</body>
+</html>
