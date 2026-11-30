@@ -55,8 +55,10 @@ public class ConnectionApi {
     public enum Role {
         OWNER, ADMIN, MEMBER;
 
-        public boolean canPublish() { return this == OWNER || this == ADMIN; }
+        public boolean isAdminOrOwner() { return this == OWNER || this == ADMIN; }
     }
+
+    public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
 
     /** Freshly verified for one request. The scoped credential stays inside this adapter. */
     public final class Membership {
@@ -85,6 +87,20 @@ public class ConnectionApi {
         }
     }
 
+    public Optional<Readiness> readiness(String org, String token, String user, String environment) throws SottoClient.Failure {
+        if (!identifier(user) || !identifier(environment)) throw new IllegalArgumentException("Invalid readiness target");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        JsonNode data;
+        try {
+            data = client.scopedGet(credential, "environments/" + environment + "/members/" + user + "/readiness", JsonNode.class);
+        } catch (SottoClient.Failure failure) {
+            if (failure.kind() == SottoClient.Kind.NOT_FOUND && "not_found".equals(failure.code())) return Optional.empty();
+            throw failure;
+        }
+        if (!fact(data, "environment_belongs")) throw invalid();
+        return Optional.of(new Readiness(fact(data, "member"), fact(data, "grant_present"), fact(data, "reviewer_available")));
+    }
+
     public Optional<Membership> membership(String org, String token, String user) throws SottoClient.Failure {
         if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
         var credential = new SottoClient.OrganisationCredential(org, token);
@@ -102,6 +118,12 @@ public class ConnectionApi {
 
     public static boolean identifier(String value) {
         return value != null && value.matches("[A-Za-z0-9_-]{1,128}");
+    }
+
+    private static boolean fact(JsonNode data, String field) throws SottoClient.Failure {
+        var value = data.path(field);
+        if (!value.isBoolean()) throw invalid();
+        return value.asBoolean();
     }
 
     private static UUID uuid(JsonNode data, String field) throws SottoClient.Failure {

@@ -50,20 +50,12 @@ public class EnvironmentCatalogue {
         for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
             if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);
         }
-        return new Page(List.copyOf(visible), member.scope().role().canPublish(), rows.size() > PAGE_SIZE);
-    }
-
-    Environment detail(SottoIdentity actor, String org, String environment) throws Failure {
-        Member member = connections.requireMember(org, actor);
-        if (!ConnectionApi.identifier(environment)) throw new Missing();
-        var entry = find(member, environment);
-        if (entry == null || !member.scope().ownsEnvironment(environment)) throw new Missing();
-        return entry;
+        return new Page(List.copyOf(visible), member.scope().role().isAdminOrOwner(), rows.size() > PAGE_SIZE);
     }
 
     void publish(SottoIdentity actor, String org, String environment, String suppliedLabel) throws Failure {
         Member member = connections.requireMember(org, actor);
-        if (!member.scope().role().canPublish()) throw new AccessDeniedException("An admin or owner must publish environments");
+        if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
         if (!ConnectionApi.identifier(environment)) throw new InvalidInput("Enter a valid Sotto environment ID.");
         String label = validateLabel(suppliedLabel);
         if (!member.scope().ownsEnvironment(environment)) throw new Missing();

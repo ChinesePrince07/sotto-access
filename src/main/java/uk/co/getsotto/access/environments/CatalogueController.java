@@ -33,14 +33,6 @@ class CatalogueController {
         return "catalogue";
     }
 
-    @GetMapping("/{environment}")
-    String detail(@PathVariable String org, @PathVariable String environment,
-            @AuthenticationPrincipal SottoIdentity actor, Model model) throws Failure {
-        model.addAttribute("environment", catalogue.detail(actor, org, environment));
-        model.addAttribute("org", org);
-        return "published-environment";
-    }
-
     @PostMapping(consumes = "application/x-www-form-urlencoded")
     String publish(@PathVariable String org, @RequestParam String environment, @RequestParam String label,
             @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {

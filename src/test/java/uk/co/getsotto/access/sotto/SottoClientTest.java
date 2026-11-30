@@ -119,6 +119,30 @@ class SottoClientTest {
     }
 
     @Test
+    void bindsReadinessToTheMemberAndRequiresEveryFact() throws Exception {
+        var api = new ConnectionApi(client);
+        String ready = "{\"environment_belongs\":true,\"member\":true,\"grant_present\":false,\"reviewer_available\":false}";
+        respond(200, ready, null);
+        assertThat(api.readiness("team", "test", "alice", "env")).contains(new ConnectionApi.Readiness(true, false, false));
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).send(requests.capture(), any());
+        assertThat(requests.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team/environments/env/members/alice/readiness");
+        assertThat(requests.getValue().headers().firstValue("Authorization")).contains("Bearer test");
+        for (String invalid : List.of(ready.replace("true", "false"), ready.replace("false", "\"false\""),
+                ready.replace(",\"reviewer_available\":false", ""))) {
+            respond(200, invalid, null);
+            assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOf(SottoClient.Failure.class);
+        }
+        respond(404, "", "not_found");
+        assertThat(api.readiness("team", "test", "alice", "env")).isEmpty();
+        respond(404, "", null);
+        assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOf(SottoClient.Failure.class);
+        when(http.send(any(), any())).thenThrow(new HttpTimeoutException("timeout"));
+        assertThatThrownBy(() -> api.readiness("team", "test", "alice", "env")).isInstanceOfSatisfying(SottoClient.Failure.class,
+                f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
+    }
+
+    @Test
     void preservesFailureSemanticsAndOmitsUpstreamBodies() throws Exception {
         for (var entry : Map.of(401, SottoClient.Kind.UNAUTHENTICATED, 403, SottoClient.Kind.FORBIDDEN,
                 409, SottoClient.Kind.CONFLICT, 429, SottoClient.Kind.RATE_LIMITED, 503, SottoClient.Kind.UNAVAILABLE,
