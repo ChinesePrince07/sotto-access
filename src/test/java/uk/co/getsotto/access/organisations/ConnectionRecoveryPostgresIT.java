@@ -72,6 +72,8 @@ class ConnectionRecoveryPostgresIT {
             assertThat(restarted.forMember(stage.org(), actor)).isEqualTo(PAUSED);
             assertThat(db.queryForObject("SELECT credential FROM organisation_connections", byte[].class)).isNull();
             assertThat(restarted.resume(attempt)).isEqualTo(RESTART);
+            when(api.lifecycle(stage.org())).thenReturn(ConnectionApi.Lifecycle.PURGED);
+            assertThat(restarted.forMember(stage.org(), actor)).isEqualTo(FORBIDDEN);
         }
     }
 }

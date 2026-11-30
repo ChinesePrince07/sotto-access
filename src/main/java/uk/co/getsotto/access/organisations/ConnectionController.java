@@ -29,7 +29,8 @@ class ConnectionController {
     @GetMapping("/access/setup")
     String setup(HttpSession session, Model model) {
         synchronized (WebUtils.getSessionMutex(session)) {
-            model.addAttribute("previous", receipts(session).lastEntry());
+            var latest = receipts(session).lastEntry();
+            model.addAttribute("previousId", latest == null ? null : latest.getKey());
         }
         return "connection-setup";
     }
@@ -71,6 +72,7 @@ class ConnectionController {
     String view(@PathVariable String org, @AuthenticationPrincipal SottoIdentity actor,
             HttpServletResponse response, Model model) {
         var state = connections.forMember(org, actor);
+        model.addAttribute("connectionView", true);
         if (state == OrganisationConnections.State.FORBIDDEN) response.setStatus(403);
         if (state == OrganisationConnections.State.UNAVAILABLE) response.setStatus(503);
         return result(state, null, model);

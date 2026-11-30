@@ -128,13 +128,14 @@ public class OrganisationConnections {
 
     private State currentState(String org, SottoIdentity actor) {
         try {
-            switch (sotto.lifecycle(org)) {
+            var lifecycle = sotto.lifecycle(org);
+            switch (lifecycle) {
                 case DISCONNECTED, PURGED -> {
                     db.update("""
                             UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL,
                                 key_id = NULL, credential = NULL WHERE issuer = ? AND org_id = ?
                             """, issuer, org);
-                    return State.PAUSED;
+                    return lifecycle == ConnectionApi.Lifecycle.DISCONNECTED ? State.PAUSED : State.FORBIDDEN;
                 }
                 case DELETION_PENDING -> { return State.UNAVAILABLE; }
                 case CONNECTED -> { }

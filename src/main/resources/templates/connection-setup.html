@@ -16,8 +16,8 @@
         <input type="hidden" name="code">
         <button type="submit">Complete setup</button>
     </form>
-    <form id="resume" th:if="${previous != null}" method="post" th:action="@{/access/setup/retry}">
-        <input type="hidden" name="id" th:value="${previous.key}">
+    <form id="resume" th:if="${previousId != null}" method="post" th:action="@{/access/setup/retry}">
+        <input type="hidden" name="id" th:value="${previousId}">
         <button type="submit">Check previous setup</button>
     </form>
 </main>

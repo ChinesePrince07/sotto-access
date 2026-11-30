@@ -21,7 +21,8 @@
         <input type="hidden" name="id" th:value="${attempt.id}">
         <button type="submit">Retry setup</button>
     </form>
-    <p th:if="${state == 'UNAVAILABLE' and attempt == null}"><a href="/access/setup">Return to setup</a></p>
+    <p th:if="${state == 'UNAVAILABLE' and connectionView == true}"><a href="">Retry connection check</a></p>
+    <p th:if="${state == 'UNAVAILABLE' and connectionView != true and attempt == null}">Open the setup link from Sotto again. If it has expired, start a fresh setup there.</p>
     <a href="/">Sotto Access home</a>
 </main>
 </body>
