@@ -119,7 +119,9 @@ class EnvironmentCatalogueIT {
                 assertThat(request(aliceWeb, shared, null).body()).contains(detail.getPath()).doesNotContain("<textarea");
                 URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
                 try (var fresh = browser()) {
-                    var queued = signInAt(fresh, bob, queue);
+                    var secondPage = signInAt(fresh, bob, URI.create(queue + "?page=2"));
+                    assertThat(secondPage.body()).contains("Previous page").doesNotContain(detail.getPath());
+                    var queued = request(fresh, queue, null);
                     assertThat(queued.body()).contains(detail.getPath(), "Private staging", alice.identity().userId());
                 }
                 var review = request(bobWeb, detail, null);
