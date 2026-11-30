@@ -3,6 +3,7 @@ package uk.co.getsotto.access.requests;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.server.ResponseStatusException;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 
@@ -50,9 +52,35 @@ class RequestController {
         return "published-environment";
     }
 
+    @GetMapping("/orgs/{org}/reviews")
+    String queue(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        model.addAttribute("queue", requests.queue(actor, org, page));
+        model.addAttribute("page", page);
+        model.addAttribute("org", org);
+        return "review-queue";
+    }
+
+    @PostMapping(path = "/requests/{id}/actions", consumes = "application/x-www-form-urlencoded")
+    String act(@PathVariable UUID id, @RequestParam String action, @AuthenticationPrincipal SottoIdentity actor,
+            HttpServletResponse response) {
+        var decision = switch (action) {
+            case "approve" -> AccessRequests.Action.APPROVE;
+            case "decline" -> AccessRequests.Action.DECLINE;
+            case "withdraw" -> AccessRequests.Action.WITHDRAW;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        };
+        requests.act(actor, id, decision);
+        response.setStatus(303);
+        response.setHeader("Location", "/requests/" + id);
+        return null;
+    }
+
     @GetMapping("/requests/{id}")
     String detail(@PathVariable UUID id, @AuthenticationPrincipal SottoIdentity actor, Model model) {
         model.addAttribute("detail", requests.detail(actor, id));
+        model.addAttribute("id", id);
         return "request-detail";
     }
 
@@ -63,7 +91,7 @@ class RequestController {
 
     @ExceptionHandler(AccessDeniedException.class)
     String forbidden(HttpServletResponse response, Model model) {
-        return message(response, model, 403, "Current organisation membership is required.");
+        return message(response, model, 403, "You do not have permission for this action.");
     }
 
     @ExceptionHandler(AccessRequests.Missing.class)

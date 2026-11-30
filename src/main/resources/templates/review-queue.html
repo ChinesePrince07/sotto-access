@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Review queue · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
+    <h1>Review queue</h1>
+    <p th:if="${queue.entries.isEmpty()}">No pending requests to review on this page.</p>
+    <ul th:unless="${queue.entries.isEmpty()}">
+        <li th:each="entry : ${queue.entries}">
+            <a th:href="@{/requests/{id}(id=${entry.id})}" th:text="${entry.label}"></a>
+            · <span th:text="${entry.requester}"></span>
+            · <time th:datetime="${entry.submittedAt}" th:text="${#temporals.format(entry.submittedAt, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
+        </li>
+    </ul>
+    <nav aria-label="Review queue pages" th:if="${page > 1 or queue.hasNext}">
+        <a th:if="${page > 1}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page - 1})}">Previous page</a>
+        <a th:if="${queue.hasNext}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page + 1})}">Next page</a>
+    </nav>
+</main>
+</body>
+</html>

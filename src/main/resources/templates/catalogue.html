@@ -10,6 +10,7 @@
 <main>
     <a th:href="@{/orgs/{org}/connection(org=${org})}">Organisation connection</a>
     <h1>Requestable environments</h1>
+    <p th:if="${catalogue.canPublish}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
     <p th:if="${catalogue.entries.isEmpty()}">No published environments on this page.</p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">

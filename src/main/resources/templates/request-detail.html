@@ -12,11 +12,27 @@
     <h1 th:text="${detail.request.label}"></h1>
     <dl>
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
+        <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"
+            th:text="${#temporals.format(detail.history[0].at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></dd>
         <dt>Requested by</dt><dd th:text="${detail.request.requester}"></dd>
         <th:block th:if="${detail.request.reason != null}">
             <dt>Reason</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
         </th:block>
     </dl>
+    <p th:if="${detail.needsReviewer}">Your request is still pending. Another admin or owner is needed to review it.
+        <a th:href="${detail.membersUrl}">Manage members in Sotto</a></p>
+    <form th:if="${detail.canReview()}" method="post" th:action="@{/requests/{id}/actions(id=${id})}">
+        <button type="submit" name="action" value="approve">Approve request</button>
+        <button type="submit" name="action" value="decline">Decline request</button>
+    </form>
+    <section th:if="${detail.request.state == 'Approved'}">
+        <h2>Awaiting grant in Sotto</h2>
+        <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
+        <a th:href="${detail.environmentUrl}">Open environment in Sotto</a>
+    </section>
+    <form th:if="${detail.canWithdraw()}" method="post" th:action="@{/requests/{id}/actions(id=${id})}">
+        <button type="submit" name="action" value="withdraw">Withdraw request</button>
+    </form>
     <h2>Request history</h2>
     <ol>
         <li th:each="event : ${detail.history}">
