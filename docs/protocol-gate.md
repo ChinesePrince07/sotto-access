@@ -146,3 +146,13 @@ the final receipt and removes the disconnected organisation’s records. The
 gate checks all five Access tables and the surviving organisation’s private
 reason and membership. It also verifies that the status route withholds a
 third organisation that never connected.
+
+### Backup restore
+
+```sh
+scripts/run-protocol-gate --restore /path/to/pinned/sotto /path/to/caddy
+```
+
+The rehearsal takes a custom format PostgreSQL dump containing three organisations. Sotto then completes a deletion. Access imports the archive into a fresh database using the documented restore script and the restricted schema owner. The first process purges the deleted organisation, defers one that lacks a prior link and stops while the survivor is still guarded.
+
+After a restart the survivor loses all 257 expired requests and keeps its recent reason. Sotto rejects the credential rotated since the dump. An owner rotation restores member access. The third organisation keeps its expired history and its staged attempt until Sotto can confirm its first connection. A later check releases it and applies expiry. Starting the recovered service with a different keyring also denies access to a surviving connection.
