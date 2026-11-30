@@ -128,3 +128,21 @@ were visible 60.3 seconds after reconnect. Each successful check reads
 connection status and then scoped grant status, giving eight Sotto reads for
 the four observations. The earlier declined request needed no check. These
 figures cover two environments in one organisation on a local fixture.
+
+### Permanent organisation deletion
+
+```sh
+scripts/run-protocol-gate --purge /path/to/pinned/sotto /path/to/caddy
+```
+
+This gate connects two organisations, stages rotations and stores a request
+with a private reason for each. An owner disconnects one organisation before
+Access stops, then requests deletion through Sotto. The gate advances the
+recovery deadline in the disposable Sotto database and waits for Sotto’s
+deletion worker to finish.
+
+On restart, the scheduled Access check uses the signed status route, finds
+the final receipt and removes the disconnected organisation’s records. The
+gate checks all five Access tables and the surviving organisation’s private
+reason and membership. It also verifies that the status route withholds a
+third organisation that never connected.
