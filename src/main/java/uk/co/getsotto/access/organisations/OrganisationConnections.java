@@ -87,6 +87,10 @@ public class OrganisationConnections {
                 }
                 db.update("UPDATE connection_attempts SET verified = true WHERE issuer = ? AND attempt_id = ?",
                         issuer, attempt.id());
+                db.update("""
+                        UPDATE organisation_connections SET next_lifecycle_check = now()
+                        WHERE issuer = ? AND org_id = ? AND next_lifecycle_check IS NULL
+                        """, issuer, attempt.org());
                 return null;
             }
             if (!confirm) return null;

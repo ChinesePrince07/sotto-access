@@ -38,14 +38,26 @@ class OrganisationPurgePostgresIT {
     static void migrate() {
         PG.start();
         var source = new DriverManagerDataSource(PG.getJdbcUrl(), PG.getUsername(), PG.getPassword());
-        Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
+        Flyway.configure().dataSource(source).defaultSchema("access").target("6").load().migrate();
         source.setSchema("access");
         db = new JdbcTemplate(source);
+        db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES ('legacy', 'disconnected')");
+        db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES ('legacy', 'disconnected', 'env', 'Payroll')");
+        Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 
     @AfterAll
     static void stop() { PG.stop(); }
+
+    @Test
+    void upgradeSchedulesPreviouslyDisconnectedOrganisationsWithoutACredential() throws Exception {
+        when(api.lifecycle("disconnected")).thenReturn(PURGED);
+        new OrganisationPurge("legacy", db, tx, api).checkDue();
+        verify(api).lifecycle("disconnected");
+        assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE issuer = 'legacy'", Integer.class)).isZero();
+        assertThat(db.queryForObject("SELECT count(*) FROM environment_publications WHERE issuer = 'legacy'", Integer.class)).isZero();
+    }
 
     @Test
     void onlyFinalConfirmationCanPurgeAndAFailedCascadeCanResumeWithoutSotto() throws Exception {
@@ -144,8 +156,8 @@ class OrganisationPurgePostgresIT {
     private UUID seed(String instance, String org) {
         UUID id = UUID.randomUUID();
         db.update("""
-                INSERT INTO organisation_connections (issuer, org_id, connection_id, active_attempt, key_id, credential)
-                VALUES (?, ?, gen_random_uuid(), gen_random_uuid(), 'active', decode('01','hex'))
+                INSERT INTO organisation_connections (issuer, org_id, connection_id, active_attempt, key_id, credential, next_lifecycle_check)
+                VALUES (?, ?, gen_random_uuid(), gen_random_uuid(), 'active', decode('01','hex'), now())
                 """, instance, org);
         db.update("""
                 INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)

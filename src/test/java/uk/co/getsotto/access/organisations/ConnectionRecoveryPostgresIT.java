@@ -52,7 +52,12 @@ class ConnectionRecoveryPostgresIT {
             var keys = new CredentialKeys(file);
             var service = new OrganisationConnections(issuer, db, tx, keys, api);
             var attempt = service.stage("code");
+            var purges = new OrganisationPurge(issuer, db, tx, api);
+            purges.checkDue();
+            verify(api, never()).lifecycle(stage.org());
             assertThat(service.resume(attempt)).isEqualTo(UNAVAILABLE);
+            purges.checkDue();
+            verify(api).lifecycle(stage.org());
             assertThat(db.queryForObject("SELECT active_attempt FROM organisation_connections", UUID.class)).isNull();
             byte[] encrypted = db.queryForObject("SELECT credential FROM connection_attempts", byte[].class);
             assertThat(new String(encrypted, StandardCharsets.ISO_8859_1)).doesNotContain(stage.token());
