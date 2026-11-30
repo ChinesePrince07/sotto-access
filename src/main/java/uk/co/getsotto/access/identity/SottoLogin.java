@@ -3,6 +3,7 @@ package uk.co.getsotto.access.identity;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
@@ -29,6 +30,7 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.security.oauth2.core.http.converter.OAuth2AccessTokenResponseHttpMessageConverter;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -83,13 +85,14 @@ class SottoLogin {
 
     @Bean
     JwtDecoderFactory<ClientRegistration> idTokenDecoderFactory(JdkClientHttpRequestFactory requests) {
-        return registration -> {
+        var decoders = new ConcurrentHashMap<ClientRegistration, JwtDecoder>();
+        return client -> decoders.computeIfAbsent(client, registration -> {
             var decoder = NimbusJwtDecoder.withJwkSetUri(registration.getProviderDetails().getJwkSetUri())
                     .restOperations(new RestTemplate(requests)).jwsAlgorithm(SignatureAlgorithm.ES256).build();
             decoder.setJwtValidator(JwtValidators.createDefaultWithValidators(new OidcIdTokenValidator(registration)));
             decoder.setClaimSetConverter(OidcIdTokenDecoderFactory.createDefaultClaimTypeConverter());
             return decoder;
-        };
+        });
     }
 
     @Bean
