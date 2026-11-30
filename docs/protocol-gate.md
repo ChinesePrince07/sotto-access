@@ -1,6 +1,6 @@
 # Sotto protocol gate
 
-The gate exercises Sotto sign-in and signed deployment requests over the self-hosted Caddy routes. The Maven profile starts a Spring Boot test application on loopback and runs against the Rust fixture from Sotto. The default build packages the service and runs the health test. CI also compiles the gate profile.
+The gate exercises Sotto sign-in and signed deployment requests over the self-hosted Caddy routes. The Maven profile starts a Spring Boot test application on loopback and runs against the Rust fixture from Sotto. The default build packages the service and exercises the backend transport, browser shell and database integration. CI also compiles the gate profile.
 
 ## Run locally
 
@@ -48,3 +48,24 @@ scripts/access-protocol-fixture --server target/debug/sotto-server \
   --caddy /tmp/sotto-fixture-caddy \
   --postgres-image postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8 --check
 ```
+
+## Verify the application against the production issuer
+
+Use the revision in `contracts/sotto/revision` in a clean Sotto checkout. The
+runner compares the vendored OpenAPI fixture with the canonical file at that
+commit before starting PostgreSQL, Caddy and the production issuer. This mode
+enables mock GitHub sign-in in Sotto. Access runs its application security
+configuration and uses the generated deployment key and registered callback.
+
+```sh
+git -C /tmp/sotto-protocol-gate checkout --detach "$(cat contracts/sotto/revision)"
+scripts/run-protocol-gate --application /tmp/sotto-protocol-gate /tmp/sotto-fixture-caddy
+```
+
+The application gate checks the identity shown in Access, the session change
+on login, host isolation and a local return to a request. It also exercises
+rejected callbacks and token verification against the production issuer's JWKS.
+The original fixture mode above remains the wire comparison for signed POSTs,
+bodyless GETs, replay handling and retries. Its Authlete cases use the signer
+shipped in the Access application. Both modes use the operator's configured
+TLS trust and disable HTTP redirects for backend requests.
