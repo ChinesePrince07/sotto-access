@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Requestable environments · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <a th:href="@{/orgs/{org}/connection(org=${org})}">Organisation connection</a>
+    <h1>Requestable environments</h1>
+    <p th:if="${catalogue.entries.isEmpty()}">No published environments on this page.</p>
+    <ul th:unless="${catalogue.entries.isEmpty()}">
+        <li th:each="entry : ${catalogue.entries}">
+            <a th:href="@{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}" th:text="${entry.label}"></a>
+        </li>
+    </ul>
+    <nav th:if="${page > 1 or catalogue.hasNext}" aria-label="Catalogue pages">
+        <a th:if="${page > 1}" th:href="@{/orgs/{org}/environments(org=${org},page=${page - 1})}">Previous page</a>
+        <a th:if="${catalogue.hasNext}" th:href="@{/orgs/{org}/environments(org=${org},page=${page + 1})}">Next page</a>
+    </nav>
+    <section th:if="${catalogue.canPublish}">
+        <h2>Publish an environment</h2>
+        <p th:if="${problem}" role="alert" th:text="${problem}"></p>
+        <form method="post" th:action="@{/orgs/{org}/environments(org=${org})}" class="publication">
+            <label>Sotto environment ID <input name="environment" required maxlength="128" th:value="${enteredId}"></label>
+            <label>Member-visible label <input name="label" required th:value="${enteredLabel}" aria-describedby="label-help"></label>
+            <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
+            <button type="submit">Publish environment</button>
+        </form>
+    </section>
+</main>
+</body>
+</html>

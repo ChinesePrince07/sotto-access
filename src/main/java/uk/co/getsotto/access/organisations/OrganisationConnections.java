@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.sotto.ConnectionApi;
@@ -175,24 +176,44 @@ public class OrganisationConnections {
     }
 
     public State forMember(String org, SottoIdentity actor) {
+        try {
+            requireMember(org, actor);
+            return State.ACTIVE;
+        } catch (AccessDeniedException denied) {
+            return State.FORBIDDEN;
+        } catch (MetadataUnavailable failure) {
+            return State.UNAVAILABLE;
+        }
+    }
+
+    public static final class MetadataUnavailable extends RuntimeException {}
+
+    public record Member(String issuer, String org, UUID activeAttempt, ConnectionApi.Membership scope) {}
+
+    public Member requireMember(String org, SottoIdentity actor) {
         if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(org)
-                || !ConnectionApi.identifier(actor.userId())) return State.FORBIDDEN;
+                || !ConnectionApi.identifier(actor.userId())) throw denied();
         Active current = active(org);
-        if (current == null) return State.FORBIDDEN;
+        if (current == null) throw denied();
         try {
             switch (sotto.lifecycle(org)) {
                 case DISCONNECTED, PURGED -> {
                     clear(org, current);
-                    return State.FORBIDDEN;
+                    throw denied();
                 }
-                case DELETION_PENDING -> { return State.UNAVAILABLE; }
+                case DELETION_PENDING -> throw new MetadataUnavailable();
                 case CONNECTED -> { }
             }
             String token = keys.open(issuer, org, current.attempt(), current.secret());
-            return sotto.isMember(org, token, actor.userId()) ? State.ACTIVE : State.FORBIDDEN;
+            var scope = sotto.membership(org, token, actor.userId()).orElseThrow(OrganisationConnections::denied);
+            return new Member(issuer, org, current.attempt(), scope);
         } catch (Failure | CredentialKeys.KeyUnavailable failure) {
-            return State.UNAVAILABLE;
+            throw new MetadataUnavailable();
         }
+    }
+
+    private static AccessDeniedException denied() {
+        return new AccessDeniedException("Current organisation membership required");
     }
 
     public void retryPending() {

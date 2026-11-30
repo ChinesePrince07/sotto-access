@@ -98,9 +98,24 @@ class SottoClientTest {
         respond(200, "{\"attempt_id\":\"" + java.util.UUID.randomUUID() + "\",\"connection_id\":\"" + attempt + "\"}", null);
         assertThatThrownBy(() -> api.confirm(attempt, "test")).isInstanceOf(SottoClient.Failure.class);
         respond(200, "{}", null);
-        assertThatThrownBy(() -> api.isMember("team", "test", "alice")).isInstanceOf(SottoClient.Failure.class);
+        assertThatThrownBy(() -> api.membership("team", "test", "alice")).isInstanceOf(SottoClient.Failure.class);
         respond(200, "{\"role\":null}", null);
-        assertThat(api.isMember("team", "test", "alice")).isFalse();
+        assertThat(api.membership("team", "test", "alice")).isEmpty();
+    }
+
+    @Test
+    void distinguishesForeignEnvironmentsFromUnavailableOwnershipMetadata() throws Exception {
+        respond(200, "{\"role\":\"admin\"}", null);
+        var member = new ConnectionApi(client).membership("team", "test", "alice").orElseThrow();
+        assertThat(member.role()).isEqualTo(ConnectionApi.Role.ADMIN);
+        respond(200, "{\"environment_belongs\":true}", null);
+        assertThat(member.ownsEnvironment("env")).isTrue();
+        respond(404, "", "not_found");
+        assertThat(member.ownsEnvironment("env")).isFalse();
+        respond(404, "", null);
+        assertThatThrownBy(() -> member.ownsEnvironment("env")).isInstanceOf(SottoClient.Failure.class);
+        respond(200, "{\"environment_belongs\":\"true\"}", null);
+        assertThatThrownBy(() -> member.ownsEnvironment("env")).isInstanceOf(SottoClient.Failure.class);
     }
 
     @Test

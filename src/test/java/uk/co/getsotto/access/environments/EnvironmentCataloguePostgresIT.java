@@ -1,0 +1,84 @@
+package uk.co.getsotto.access.environments;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.organisations.OrganisationConnections;
+import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class EnvironmentCataloguePostgresIT {
+    @Test
+    void scopesLabelsAndKeepsConcurrentPublicationIdempotent() throws Exception {
+        try (var pg = new PostgreSQLContainer("postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8")) {
+            pg.start();
+            var source = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+            Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
+            source.setSchema("access");
+            var db = new JdbcTemplate(source);
+            var connections = mock(OrganisationConnections.class);
+            var catalogue = new EnvironmentCatalogue(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
+            var alice = new SottoIdentity("issuer", "alice");
+            var member = authorised(db, connections, alice, "team");
+            when(member.ownsEnvironment("env")).thenReturn(true);
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                Callable<Void> publish = () -> { catalogue.publish(alice, "team", "env", "Payments staging"); return null; };
+                for (var result : pool.invokeAll(List.of(publish, publish))) result.get();
+            }
+            assertThat(db.queryForObject("SELECT count(*) FROM environment_publications", Integer.class)).isOne();
+            assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "Different label"))
+                    .isInstanceOf(EnvironmentCatalogue.AlreadyPublished.class);
+            assertThatThrownBy(() -> catalogue.publish(alice, "team", "missing", "Other"))
+                    .isInstanceOf(EnvironmentCatalogue.Missing.class);
+            for (String invalid : List.of(" ", "\u00a0", "multi\nline", "x".repeat(121))) {
+                assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", invalid))
+                        .isInstanceOf(EnvironmentCatalogue.InvalidInput.class);
+            }
+            for (var tenant : List.of(new SottoIdentity("issuer", "bob"), new SottoIdentity("other-issuer", "alice"))) {
+                String org = tenant.issuer().equals(alice.issuer()) ? "other-team" : "team";
+                var other = authorised(db, connections, tenant, org);
+                when(other.ownsEnvironment("env")).thenReturn(true);
+                assertThat(catalogue.list(tenant, org, 1).entries()).isEmpty();
+                catalogue.publish(tenant, org, "env", "Their own label");
+            }
+
+            when(member.role()).thenReturn(ConnectionApi.Role.MEMBER);
+            assertThat(catalogue.list(alice, "team", 1).entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Payments staging"));
+            assertThat(catalogue.list(alice, "team", 1).canPublish()).isFalse();
+            assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "New")).isInstanceOf(AccessDeniedException.class);
+            assertThat(catalogue.detail(alice, "team", "env").label()).isEqualTo("Payments staging");
+            when(member.ownsEnvironment("env")).thenReturn(false);
+            assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
+            assertThatThrownBy(() -> catalogue.detail(alice, "team", "env")).isInstanceOf(EnvironmentCatalogue.Missing.class);
+            when(member.ownsEnvironment("env")).thenThrow(mock(SottoClient.Failure.class));
+            assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(SottoClient.Failure.class);
+            assertThatThrownBy(() -> catalogue.detail(alice, "team", "env")).isInstanceOf(SottoClient.Failure.class);
+        }
+    }
+
+    private ConnectionApi.Membership authorised(JdbcTemplate db, OrganisationConnections connections, SottoIdentity actor,
+            String org) {
+        var scope = mock(ConnectionApi.Membership.class);
+        when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);
+        UUID attempt = UUID.randomUUID();
+        db.update("""
+                INSERT INTO organisation_connections (issuer, org_id, connection_id, active_attempt, key_id, credential)
+                VALUES (?, ?, ?, ?, 'fixture', decode('00', 'hex'))
+                """, actor.issuer(), org, UUID.randomUUID(), attempt);
+        when(connections.requireMember(org, actor)).thenReturn(new OrganisationConnections.Member(actor.issuer(), org, attempt, scope));
+        return scope;
+    }
+}

@@ -16,6 +16,7 @@
         <p th:case="'FORBIDDEN'">Current membership could not be confirmed. If Access has been paused, an organisation owner can reconnect it in Sotto.</p>
         <p th:case="'UNAVAILABLE'">The connection is temporarily unavailable. Try again shortly.</p>
     </div>
+    <a th:if="${connectionView == true and state == 'ACTIVE'}" th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
     <a th:if="${attempt != null}" th:href="@{/orgs/{org}/connection(org=${attempt.org})}">View connection</a>
     <form th:if="${attempt != null and (state == 'ACTIVE' or state == 'UNAVAILABLE')}" method="post" th:action="@{/access/setup/retry}">
         <input type="hidden" name="id" th:value="${attempt.id}">

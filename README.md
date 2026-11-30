@@ -63,7 +63,7 @@ ES256 client assertion. Its host-only session cookie identifies the validated
 issuer and user ID. Use the sign out form to end the Access session.
 
 Opening a request link while signed out starts sign-in for its local path. To start sign-in explicitly, send the browser to `/oauth2/authorization/sotto` with a
-URL-encoded `returnTo` of `/` or `/requests/{lowercase-uuid}`. The destination
+URL-encoded `returnTo` of `/`, a request link, an organisation connection page, its catalogue or a published environment page. The destination
 is bound to that browser's sign-in attempt. Request detail pages and their
 membership checks arrive with the request workflow. The public shell and health
 endpoint also work with sign-in disabled.
@@ -105,6 +105,22 @@ code expired or its redemption response was lost before Access could save the
 credential, start a new setup or rotation in Sotto. An unavailable status can
 also mean the matching encryption key is missing after a restore. Restore the
 matching keyring and restart Access to resume.
+
+## Publish and discover environments
+
+Open **Requestable environments** on the organisation connection page. A current
+Sotto owner or admin can enter an environment ID and the label members should see,
+such as **Payments staging**. Use the final ID segment of an existing Sotto
+`/app/orgs/{org_id}/environments/{env_id}` link. To find it from the vault,
+open the browser’s Network panel and select the environment in Sotto. Its
+`GET /environments/{env_id}/grant` request contains the ID in the path.
+
+Choose **Publish environment**. Access verifies ownership with Sotto and opens
+the published page. Share its address with a teammate. The link restores the
+page after sign in, and Access checks current membership before displaying
+the label. Each catalogue page shows up to 12 publications whose environments
+still belong to the organisation. The original project and environment names
+stay encrypted in Sotto.
 
 ## Licence
 
