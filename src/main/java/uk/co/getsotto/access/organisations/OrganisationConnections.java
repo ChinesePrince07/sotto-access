@@ -1,0 +1,163 @@
+package uk.co.getsotto.access.organisations;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Set;
+import java.util.UUID;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.SottoClient.Failure;
+import uk.co.getsotto.access.sotto.SottoClient.Kind;
+
+/** Sotto supplies lifecycle facts. Local credentials become usable only after a confirmation receipt. */
+public class OrganisationConnections {
+    public enum State { ACTIVE, PAUSED, UNAVAILABLE, RESTART, FORBIDDEN }
+    public record Attempt(String org, UUID id) implements java.io.Serializable {}
+    private record Stored(UUID id, CredentialKeys.Sealed secret, boolean verified) {}
+    private static final Set<String> ENDED = Set.of("access_attempt_expired", "access_attempt_revoked",
+            "access_attempt_superseded", "access_attempt_unavailable");
+
+    private final String issuer;
+    private final JdbcTemplate db;
+    private final TransactionTemplate transaction;
+    private final CredentialKeys keys;
+    private final ConnectionApi sotto;
+
+    OrganisationConnections(String issuer, JdbcTemplate db, TransactionTemplate transaction, CredentialKeys keys,
+            ConnectionApi sotto) {
+        this.issuer = issuer;
+        this.db = db;
+        this.transaction = transaction;
+        this.keys = keys;
+        this.sotto = sotto;
+    }
+
+    public Attempt stage(String code) throws Failure {
+        var stage = sotto.redeem(code);
+        var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
+        transaction.executeWithoutResult(tx -> {
+            db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    issuer, stage.org());
+            db.update("""
+                    INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, issuer, stage.org(), stage.attempt(), sealed.keyId(), sealed.bytes());
+        });
+        return new Attempt(stage.org(), stage.attempt());
+    }
+
+    public State resume(Attempt attempt) {
+        // Commit verification before sending confirm. After a lost confirm response Sotto accepts
+        // another confirmation for the same attempt, but no longer accepts its staged verification.
+        State first = transaction.execute(tx -> advance(attempt, false));
+        if (first != null) return first;
+        return transaction.execute(tx -> advance(attempt, true));
+    }
+
+    private State advance(Attempt attempt, boolean confirm) {
+        if (!lockTenant(attempt.org())) return State.RESTART;
+        Stored stored = db.query("""
+                SELECT attempt_id, key_id, credential, verified FROM connection_attempts
+                WHERE issuer = ? AND org_id = ? AND attempt_id = ?
+                """, rs -> rs.next() ? stored(rs) : null, issuer, attempt.org(), attempt.id());
+        if (stored == null) {
+            Boolean current = db.queryForObject("""
+                    SELECT active_attempt IS NOT DISTINCT FROM ? FROM organisation_connections
+                    WHERE issuer = ? AND org_id = ?
+                    """, Boolean.class, attempt.id(), issuer, attempt.org());
+            return Boolean.TRUE.equals(current) ? currentState(attempt.org(), null) : State.RESTART;
+        }
+        try {
+            if (!stored.verified()) {
+                String token = keys.open(issuer, attempt.org(), attempt.id(), stored.secret());
+                sotto.verify(attempt.id(), token);
+                db.update("UPDATE connection_attempts SET verified = true WHERE issuer = ? AND attempt_id = ?",
+                        issuer, attempt.id());
+                return null;
+            }
+            if (!confirm) return null;
+            String token = keys.open(issuer, attempt.org(), attempt.id(), stored.secret());
+            UUID receipt = sotto.confirm(attempt.id(), token);
+            db.update("""
+                    UPDATE organisation_connections SET connection_id = ?, active_attempt = ?, key_id = ?, credential = ?
+                    WHERE issuer = ? AND org_id = ?
+                    """, receipt, attempt.id(), stored.secret().keyId(), stored.secret().bytes(), issuer, attempt.org());
+            removeAttempt(attempt);
+            return State.ACTIVE;
+        } catch (Failure failure) {
+            if (ended(failure)) {
+                removeAttempt(attempt);
+                return State.RESTART;
+            }
+        } catch (CredentialKeys.KeyUnavailable failure) {
+            // A restored database may be waiting for its matching operator key.
+        }
+        db.update("UPDATE connection_attempts SET retry_at = now() + interval '1 minute' WHERE issuer = ? AND attempt_id = ?",
+                issuer, attempt.id());
+        return State.UNAVAILABLE;
+    }
+
+    public static boolean ended(Failure failure) {
+        return failure.kind() == Kind.FORBIDDEN || (failure.kind() == Kind.CONFLICT
+                && failure.code() != null && ENDED.contains(failure.code()));
+    }
+
+    private void removeAttempt(Attempt attempt) {
+        db.update("DELETE FROM connection_attempts WHERE issuer = ? AND attempt_id = ?", issuer, attempt.id());
+    }
+
+    private boolean lockTenant(String org) {
+        return Boolean.TRUE.equals(db.query("""
+                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? FOR UPDATE
+                """, (ResultSet rs) -> rs.next(), issuer, org));
+    }
+
+    private static Stored stored(ResultSet rs) throws SQLException {
+        return new Stored(rs.getObject(1, UUID.class), new CredentialKeys.Sealed(rs.getString(2), rs.getBytes(3)),
+                rs.getBoolean(4));
+    }
+
+    public State forMember(String org, SottoIdentity actor) {
+        if (actor == null || !issuer.equals(actor.issuer()) || !ConnectionApi.identifier(org)
+                || !ConnectionApi.identifier(actor.userId())) return State.FORBIDDEN;
+        return transaction.execute(tx -> lockTenant(org) ? currentState(org, actor) : State.FORBIDDEN);
+    }
+
+    private State currentState(String org, SottoIdentity actor) {
+        try {
+            switch (sotto.lifecycle(org)) {
+                case DISCONNECTED, PURGED -> {
+                    db.update("""
+                            UPDATE organisation_connections SET connection_id = NULL, active_attempt = NULL,
+                                key_id = NULL, credential = NULL WHERE issuer = ? AND org_id = ?
+                            """, issuer, org);
+                    return State.PAUSED;
+                }
+                case DELETION_PENDING -> { return State.UNAVAILABLE; }
+                case CONNECTED -> { }
+            }
+            var active = db.query("""
+                    SELECT active_attempt, key_id, credential, true FROM organisation_connections
+                    WHERE issuer = ? AND org_id = ? AND active_attempt IS NOT NULL
+                    """, rs -> rs.next() ? stored(rs) : null, issuer, org);
+            if (active == null) return State.UNAVAILABLE;
+            // A setup receipt never authorises access to organisation data.
+            if (actor == null) return State.ACTIVE;
+            String token = keys.open(issuer, org, active.id(), active.secret());
+            return sotto.isMember(org, token, actor.userId()) ? State.ACTIVE : State.FORBIDDEN;
+        } catch (Failure | CredentialKeys.KeyUnavailable failure) {
+            return State.UNAVAILABLE;
+        }
+    }
+
+    public void retryPending() {
+        var due = db.query("""
+                SELECT org_id, attempt_id FROM connection_attempts
+                WHERE issuer = ? AND retry_at <= now() ORDER BY retry_at, attempt_id LIMIT 16
+                """, (rs, index) -> new Attempt(rs.getString(1), rs.getObject(2, UUID.class)), issuer);
+        due.forEach(this::resume);
+    }
+}
