@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.BeforeEach;
@@ -34,7 +35,7 @@ class SottoClientTest {
     void createClient() throws Exception {
         var config = new SottoRegistration(URI.create("https://sotto.test/integrations/access/oidc"),
                 URI.create("https://access.test/login/oauth2/code/sotto"), "client", Path.of("priv"), Path.of("pub"));
-        client = new SottoClient(config, http, new ECKeyGenerator(Curve.P_256).keyID("client").generate(), new JsonMapper());
+        client = new SottoClient(config, http, new ECKeyGenerator(Curve.P_256).algorithm(JWSAlgorithm.ES256).keyID("client").generate(), new JsonMapper());
     }
 
     @SuppressWarnings("unchecked")

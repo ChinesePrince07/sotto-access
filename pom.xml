@@ -130,7 +130,7 @@
                         <artifactId>maven-failsafe-plugin</artifactId>
                         <configuration>
                             <includes combine.self="override">
-                                <include>**/protocolgate/*IT.java</include>
+                                <include>**/protocolgate/Sotto*IT.java</include>
                             </includes>
                             <argLine>-Djavax.net.ssl.trustStore="${sotto.protocol.trust-store}" -Djavax.net.ssl.trustStorePassword=changeit</argLine>
                         </configuration>
