@@ -22,8 +22,8 @@ public class ConnectionApi {
         var data = client.signedPost("connection-attempts/redeem", Map.of("code", code), JsonNode.class);
         String org = data.path("org_id").asString("");
         String token = data.path("credential").asString("");
-        if (!identifier(org) || token.isBlank() || !data.path("credential").isString()
-                || data.path("expires_in").asInt(-1) != 600) throw invalid();
+        if (!data.path("org_id").isString() || !identifier(org) || !data.path("credential").isString() || token.isBlank()
+                || !data.path("expires_in").isIntegralNumber() || data.path("expires_in").asLong(-1) != 600) throw invalid();
         return new Stage(org, uuid(data, "attempt_id"), token);
     }
 

@@ -88,6 +88,22 @@ class SottoClientTest {
     }
 
     @Test
+    void acceptsOnlyTheContractVerificationAndConfirmationResponses() throws Exception {
+        var api = new ConnectionApi(client);
+        var attempt = java.util.UUID.randomUUID();
+        respond(202, "", null);
+        assertThatThrownBy(() -> api.verify(attempt, "test")).isInstanceOf(SottoClient.Failure.class);
+        respond(204, "", null);
+        api.verify(attempt, "test");
+        respond(200, "{\"attempt_id\":\"" + java.util.UUID.randomUUID() + "\",\"connection_id\":\"" + attempt + "\"}", null);
+        assertThatThrownBy(() -> api.confirm(attempt, "test")).isInstanceOf(SottoClient.Failure.class);
+        respond(200, "{}", null);
+        assertThatThrownBy(() -> api.isMember("team", "test", "alice")).isInstanceOf(SottoClient.Failure.class);
+        respond(200, "{\"role\":null}", null);
+        assertThat(api.isMember("team", "test", "alice")).isFalse();
+    }
+
+    @Test
     void preservesFailureSemanticsAndOmitsUpstreamBodies() throws Exception {
         for (var entry : Map.of(401, SottoClient.Kind.UNAUTHENTICATED, 403, SottoClient.Kind.FORBIDDEN,
                 409, SottoClient.Kind.CONFLICT, 429, SottoClient.Kind.RATE_LIMITED, 503, SottoClient.Kind.UNAVAILABLE,
