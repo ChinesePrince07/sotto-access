@@ -27,7 +27,16 @@ if (( $# != 2 )); then
 fi
 
 sotto_checkout=$(cd -- "$1" && pwd -P)
-caddy=$(command -v -- "$2")
+caddy_arg=$2
+if [[ "$caddy_arg" == */* ]]; then
+    caddy=$caddy_arg
+else
+    caddy=$(command -v -- "$caddy_arg" || true)
+fi
+if [[ -z "$caddy" || ! -f "$caddy" || ! -x "$caddy" ]]; then
+    printf 'Caddy argument %s must point to an executable Caddy binary.\n' "$caddy_arg" >&2
+    exit 2
+fi
 caddy=$(cd -- "$(dirname -- "$caddy")" && pwd -P)/$(basename -- "$caddy")
 
 if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
