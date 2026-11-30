@@ -55,7 +55,7 @@ public class ConnectionApi {
     public enum Role {
         OWNER, ADMIN, MEMBER;
 
-        public boolean canPublish() { return this == OWNER || this == ADMIN; }
+        public boolean isAdminOrOwner() { return this == OWNER || this == ADMIN; }
     }
 
     public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
