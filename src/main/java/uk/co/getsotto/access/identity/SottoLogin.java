@@ -110,6 +110,9 @@ class SottoLogin {
         exchange.addParametersConverter(assertions);
         var tokens = new HttpSessionOAuth2AuthorizedClientRepository();
         var sessions = new HttpSessionSecurityContextRepository();
+        http.authorizeHttpRequests(routes -> routes
+                .requestMatchers("/access/setup", "/access/setup/retry", "/js/access-setup.js").permitAll()
+                .requestMatchers(org.springframework.http.HttpMethod.GET, "/orgs/{org}/connection").authenticated());
         return BrowserSecurity.publicShell(http)
                 .securityContext(context -> context.securityContextRepository(sessions))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, failure) -> {

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Connect organisation · Sotto Access</title>
+    <script src="/js/access-setup.js" defer></script>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Connect organisation</h1>
+    <p id="setup-help">Open the setup link from Sotto to connect your organisation or rotate its credential.</p>
+    <noscript>Enable JavaScript to use the setup link.</noscript>
+    <form id="handoff" method="post" th:action="@{/access/setup}" hidden autocomplete="off">
+        <input type="hidden" name="code">
+        <button type="submit">Complete setup</button>
+    </form>
+    <form id="resume" th:if="${previous != null}" method="post" th:action="@{/access/setup/retry}">
+        <input type="hidden" name="id" th:value="${previous.key}">
+        <button type="submit">Check previous setup</button>
+    </form>
+</main>
+</body>
+</html>

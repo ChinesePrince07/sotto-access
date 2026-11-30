@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Organisation connection · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Organisation connection</h1>
+    <div th:switch="${state}">
+        <p th:case="'ACTIVE'">Connected to Sotto.</p>
+        <p th:case="'PAUSED'">Access is paused. An organisation owner can reconnect it in Sotto.</p>
+        <p th:case="'RESTART'">This setup has ended. Start a new setup or rotation in Sotto.</p>
+        <p th:case="'FORBIDDEN'">You cannot view this organisation connection.</p>
+        <p th:case="'UNAVAILABLE'">The connection is temporarily unavailable. Try again shortly.</p>
+    </div>
+    <a th:if="${state == 'ACTIVE' and attempt != null}" th:href="@{/orgs/{org}/connection(org=${attempt.org})}">View connection</a>
+    <form th:if="${state == 'UNAVAILABLE' and attempt != null}" method="post" th:action="@{/access/setup/retry}">
+        <input type="hidden" name="id" th:value="${attempt.id}">
+        <button type="submit">Retry setup</button>
+    </form>
+    <p th:if="${state == 'UNAVAILABLE' and attempt == null}"><a href="/access/setup">Return to setup</a></p>
+    <a href="/">Sotto Access home</a>
+</main>
+</body>
+</html>
