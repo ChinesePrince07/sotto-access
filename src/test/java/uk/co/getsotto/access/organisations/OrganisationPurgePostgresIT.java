@@ -11,11 +11,14 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -162,6 +165,41 @@ class OrganisationPurgePostgresIT {
         worker.checkDue();
         assertThat(db.queryForObject("SELECT count(*) FROM available_organisation_connections WHERE issuer = ?", Integer.class, issuer)).isZero();
         verifyNoInteractions(retention);
+    }
+
+    @EnableScheduling
+    static class Scheduling {}
+
+    @Test
+    void scheduledPurgeFinishesWhileARestoreLookupIsBlocked() throws Exception {
+        seed(issuer, "restoring");
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(api.lifecycle("restoring")).thenAnswer(call -> {
+            started.countDown();
+            release.await();
+            return DELETION_PENDING;
+        });
+        var purge = new OrganisationPurge(issuer, db, tx, api);
+        var restore = new OrganisationRestore(issuer, db, tx, api, mock(RequestRetention.class), purge);
+        try (var app = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("access.connections.enabled=true").applyTo(app);
+            app.register(Scheduling.class);
+            app.registerBean("organisationLifecycleScheduler", ThreadPoolTaskScheduler.class,
+                    new ConnectionConfiguration()::organisationLifecycleScheduler);
+            app.registerBean(OrganisationPurge.class, () -> purge);
+            app.registerBean(OrganisationRestore.class, () -> restore);
+            app.refresh();
+            try {
+                assertThat(started.await(20, TimeUnit.SECONDS)).as("restore entered the signed lookup").isTrue();
+                UUID request = seed(issuer, "removed");
+                OrganisationPurge.confirm(db, issuer, "removed");
+                await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertRecords(issuer, "removed", request, 0));
+            } finally {
+                release.countDown();
+            }
+        }
     }
 
     @EnableTransactionManagement

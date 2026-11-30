@@ -39,7 +39,7 @@ class OrganisationRestore {
 
     private record Claim(String org, Timestamp retry, boolean confirmed) {}
 
-    @Scheduled(scheduler = "organisationPurgeScheduler", fixedDelay = 10_000, initialDelay = 5000)
+    @Scheduled(scheduler = "organisationLifecycleScheduler", fixedDelay = 10_000, initialDelay = 5000)
     void checkDue() {
         for (int i = 0; i < 16; i++) {
             Claim claim = db.query("""
