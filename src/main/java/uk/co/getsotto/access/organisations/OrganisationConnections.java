@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
@@ -42,17 +43,17 @@ public class OrganisationConnections {
         this.sotto = sotto;
     }
 
+    @Transactional(rollbackFor = Failure.class)
     public Attempt stage(String code) throws Failure {
+        // The organisation is unknown until redemption returns. Concurrent setups share this lock.
+        db.query("SELECT pg_advisory_xact_lock_shared(hashtextextended(?, 0))", (rs, i) -> 0, issuer);
         var stage = sotto.redeem(code);
         var sealed = keys.seal(issuer, stage.org(), stage.attempt(), stage.token());
-        transaction.executeWithoutResult(tx -> {
-            db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                    issuer, stage.org());
-            db.update("""
-                    INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
-                    VALUES (?, ?, ?, ?, ?)
-                    """, issuer, stage.org(), stage.attempt(), sealed.keyId(), sealed.bytes());
-        });
+        db.update("INSERT INTO organisation_connections (issuer, org_id) VALUES (?, ?) ON CONFLICT DO NOTHING", issuer, stage.org());
+        db.update("""
+                INSERT INTO connection_attempts (issuer, org_id, attempt_id, key_id, credential)
+                VALUES (?, ?, ?, ?, ?)
+                """, issuer, stage.org(), stage.attempt(), sealed.keyId(), sealed.bytes());
         return new Attempt(stage.org(), stage.attempt());
     }
 
@@ -125,7 +126,7 @@ public class OrganisationConnections {
 
     private boolean lockTenant(String org) {
         return Boolean.TRUE.equals(db.query("""
-                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? FOR UPDATE
+                SELECT 1 FROM organisation_connections WHERE issuer = ? AND org_id = ? AND NOT purge_confirmed FOR UPDATE
                 """, (ResultSet rs) -> rs.next(), issuer, org));
     }
 
@@ -157,9 +158,13 @@ public class OrganisationConnections {
         if (current != null && !attempt.id().equals(current.attempt())) return State.RESTART;
         try {
             var lifecycle = sotto.lifecycle(attempt.org());
-            if (lifecycle == ConnectionApi.Lifecycle.DISCONNECTED || lifecycle == ConnectionApi.Lifecycle.PURGED) {
+            if (lifecycle == ConnectionApi.Lifecycle.PURGED) {
+                OrganisationPurge.confirm(db, issuer, attempt.org());
+                return State.RESTART;
+            }
+            if (lifecycle == ConnectionApi.Lifecycle.DISCONNECTED) {
                 if (current != null) clear(attempt.org(), current);
-                return lifecycle == ConnectionApi.Lifecycle.DISCONNECTED ? State.PAUSED : State.RESTART;
+                return State.PAUSED;
             }
             if (current == null) return State.RESTART;
             if (lifecycle != ConnectionApi.Lifecycle.CONNECTED) return State.UNAVAILABLE;
@@ -236,7 +241,11 @@ public class OrganisationConnections {
         if (current == null) throw denied();
         try {
             switch (sotto.lifecycle(org)) {
-                case DISCONNECTED, PURGED -> {
+                case PURGED -> {
+                    OrganisationPurge.confirm(db, issuer, org);
+                    throw denied();
+                }
+                case DISCONNECTED -> {
                     clear(org, current);
                     throw denied();
                 }

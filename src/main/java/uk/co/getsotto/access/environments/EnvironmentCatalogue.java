@@ -40,11 +40,11 @@ public class EnvironmentCatalogue {
         Member member = connections.requireMember(org, actor);
         if (page < 1) throw new InvalidInput("Choose a valid catalogue page.");
         var rows = db.query("""
-                SELECT env_id, label FROM environment_publications
-                WHERE issuer = ? AND org_id = ? AND published
+                SELECT env_id, label FROM environment_publications JOIN organisation_connections USING (issuer, org_id)
+                WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
                 ORDER BY env_id LIMIT ? OFFSET ?
                 """, (rs, index) -> new Environment(rs.getString(1), rs.getString(2)),
-                member.issuer(), member.org(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
+                member.issuer(), member.org(), member.activeAttempt(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
         var visible = new ArrayList<Environment>();
         for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
             if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);

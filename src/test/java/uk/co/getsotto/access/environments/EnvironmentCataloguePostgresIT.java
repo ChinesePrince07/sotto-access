@@ -63,6 +63,14 @@ class EnvironmentCataloguePostgresIT {
             assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
             when(member.ownsEnvironment("env")).thenThrow(mock(SottoClient.Failure.class));
             assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(SottoClient.Failure.class);
+
+            // A membership and ownership check that started before a confirmed purge still sees no labels.
+            doReturn(true).when(member).ownsEnvironment("env");
+            db.update("""
+                    UPDATE organisation_connections SET purge_confirmed = true, active_attempt = NULL, connection_id = NULL,
+                        credential = NULL, key_id = NULL WHERE issuer = ? AND org_id = 'team'
+                    """, alice.issuer());
+            assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
         }
     }
 
