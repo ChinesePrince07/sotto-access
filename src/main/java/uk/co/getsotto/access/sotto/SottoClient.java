@@ -100,6 +100,7 @@ public final class SottoClient {
                     .filter(value -> value.matches("[a-z0-9_]{1,80}")).orElse(null);
             throw new Failure(kind, status, code);
         }
+        if (status != (type == Void.class ? 204 : 200)) throw new Failure(Kind.INVALID_RESPONSE, status, null);
         if (type == Void.class) return null;
         try {
             T result = json.readValue(response.body(), type);

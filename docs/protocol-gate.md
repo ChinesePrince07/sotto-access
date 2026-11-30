@@ -71,3 +71,19 @@ The original fixture mode above remains the wire comparison for signed POSTs,
 bodyless GETs, replay handling and retries. Its Authlete cases use the signer
 shipped in the Access application. Both modes use the operator's configured
 TLS trust and disable HTTP redirects for backend requests.
+
+### Organisation connections
+
+Run the connections gate with the same Sotto revision and Caddy binary as the
+application gate.
+
+```sh
+scripts/run-protocol-gate --connections /path/to/pinned/sotto /path/to/caddy
+```
+
+The gate registers the production setup callback on the fixture server and runs
+Access with a separate disposable PostgreSQL database. Two mock owners create
+organisations through the Sotto API. The gate exercises browser setup and CSRF,
+an interrupted credential rotation, restart after a lost local confirmation
+commit, disconnect while Access is offline, and reconnect. The ordinary Maven
+build also checks encryption, key recovery, outages and durable retries.

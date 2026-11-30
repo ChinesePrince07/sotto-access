@@ -1,0 +1,83 @@
+package uk.co.getsotto.access.sotto;
+
+import java.util.Map;
+import java.util.UUID;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+
+@Component
+@ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
+public class ConnectionApi {
+    private final SottoClient client;
+
+    ConnectionApi(SottoClient client) { this.client = client; }
+
+    public record Stage(String org, UUID attempt, String token) {
+        @Override public String toString() { return "Stage[redacted]"; }
+    }
+
+    public Stage redeem(String code) throws SottoClient.Failure {
+        var data = client.signedPost("connection-attempts/redeem", Map.of("code", code), JsonNode.class);
+        String org = data.path("org_id").asString("");
+        String token = data.path("credential").asString("");
+        if (!data.path("org_id").isString() || !identifier(org) || !data.path("credential").isString() || token.isBlank()
+                || !data.path("expires_in").isIntegralNumber() || data.path("expires_in").asLong(-1) != 600) throw invalid();
+        return new Stage(org, uuid(data, "attempt_id"), token);
+    }
+
+    public void verify(UUID attempt, String token) throws SottoClient.Failure {
+        client.signedPost("connection-attempts/" + attempt + "/verify", Map.of("credential", token), Void.class);
+    }
+
+    public UUID confirm(UUID attempt, String token) throws SottoClient.Failure {
+        var data = client.signedPost("connection-attempts/" + attempt + "/confirm", Map.of("credential", token), JsonNode.class);
+        if (!attempt.equals(uuid(data, "attempt_id"))) throw invalid();
+        return uuid(data, "connection_id");
+    }
+
+    public enum Lifecycle { CONNECTED, DISCONNECTED, DELETION_PENDING, PURGED }
+
+    public Lifecycle lifecycle(String org) throws SottoClient.Failure {
+        if (!identifier(org)) throw new IllegalArgumentException("Invalid organisation identifier");
+        var data = client.signedGet("orgs/" + org + "/connection-status", JsonNode.class);
+        return switch (data.path("status").asString("")) {
+            case "connected" -> Lifecycle.CONNECTED;
+            case "disconnected" -> Lifecycle.DISCONNECTED;
+            case "deletion_pending" -> Lifecycle.DELETION_PENDING;
+            case "purged" -> Lifecycle.PURGED;
+            default -> throw invalid();
+        };
+    }
+
+    public boolean isMember(String org, String token, String user) throws SottoClient.Failure {
+        if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
+        var data = client.scopedGet(new SottoClient.OrganisationCredential(org, token), "members/" + user, JsonNode.class);
+        var role = data.path("role");
+        if (role.isNull()) return false;
+        return switch (role.asString("")) {
+            case "owner", "admin", "member" -> true;
+            default -> throw invalid();
+        };
+    }
+
+    public static boolean identifier(String value) {
+        return value != null && value.matches("[A-Za-z0-9_-]{1,128}");
+    }
+
+    private static UUID uuid(JsonNode data, String field) throws SottoClient.Failure {
+        String raw = data.path(field).asString("");
+        try {
+            UUID parsed = UUID.fromString(raw);
+            if (parsed.toString().equals(raw)) return parsed;
+        } catch (IllegalArgumentException ignored) {
+            // An invalid receipt cannot activate the staged credential.
+        }
+        throw invalid();
+    }
+
+    private static SottoClient.Failure invalid() {
+        return new SottoClient.Failure(SottoClient.Kind.INVALID_RESPONSE, 0, null);
+    }
+}
