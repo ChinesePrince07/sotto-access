@@ -10,7 +10,7 @@
 <main>
     <h1>Organisation connection</h1>
     <div th:switch="${state}">
-        <p th:case="'ACTIVE'">Connected to Sotto.</p>
+        <p th:case="'ACTIVE'" th:text="${attempt != null ? 'Sotto confirmed this setup.' : 'Connected to Sotto.'}"></p>
         <p th:case="'PAUSED'">Access is paused. An organisation owner can reconnect it in Sotto.</p>
         <p th:case="'RESTART'">This setup has ended. Start a new setup or rotation in Sotto.</p>
         <p th:case="'FORBIDDEN'">You cannot view this organisation connection.</p>

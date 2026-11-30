@@ -160,8 +160,14 @@ class OrganisationConnectionsIT {
         assertThat(browser.send(noCsrf, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
         var withCsrf = post.POST(HttpRequest.BodyPublishers.ofString("code=" + encode(code) + "&_csrf=" + encode(csrf.group(1)))).build();
         var result = browser.send(withCsrf, HttpResponse.BodyHandlers.ofString());
-        assertThat(result.statusCode()).isEqualTo(200);
-        assertThat(result.body()).contains("Connected to Sotto.").doesNotContain(code);
+        assertThat(result.statusCode()).isEqualTo(303);
+        URI receipt = SETUP.resolve(location(result));
+        assertThat(receipt.getPath()).startsWith("/access/setup/results/");
+        assertThat(request(browser, receipt, session).body()).contains("Sotto confirmed this setup.").doesNotContain(code);
+        assertThat(request(browser, receipt, null).statusCode()).isEqualTo(404);
+        var duplicate = browser.send(withCsrf, HttpResponse.BodyHandlers.ofString());
+        assertThat(duplicate.statusCode()).isEqualTo(303);
+        assertThat(SETUP.resolve(location(duplicate))).isEqualTo(receipt);
     }
 
     private static HttpResponse<String> call(HttpClient browser, URI uri, String method, String cookie, String body,
