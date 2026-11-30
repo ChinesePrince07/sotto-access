@@ -8,13 +8,16 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static uk.co.getsotto.protocolgate.BrowserExchange.*;
 import static uk.co.getsotto.protocolgate.ConnectedFixture.*;
 
@@ -212,6 +215,91 @@ class EnvironmentCatalogueIT {
                 assertThat(request(adminWeb, approved, null).body()).contains("<h1>Staging</h1>", "<dd>Closed</dd>");
             }
         }
+    }
+
+    @Test
+    void reconcilesDirectGrantsAndDeparturesAfterAnOfflineDisconnect(@TempDir Path directory) throws Exception {
+        try (var pg = postgres(); var api = FIXTURE.httpClient()) {
+            pg.start();
+            Path keys = keyring(directory);
+            Owner owner = login(api, "fixture-alice");
+            Owner member = login(api, "fixture-bob");
+            Owner departing = login(api, "fixture-teammate");
+            String org = createOrg(api, owner);
+            URI members = SOTTO.resolve("/orgs/" + org + "/members");
+            for (Owner person : List.of(member, departing)) addMember(api, owner, members, person);
+            String first = createEnvironment(api, owner, org);
+            String second = createEnvironment(api, owner, org);
+            URI catalogue = SETUP.resolve("/orgs/" + org + "/environments");
+            URI firstPage = SETUP.resolve(catalogue.getPath() + "/" + first);
+            URI secondPage = SETUP.resolve(catalogue.getPath() + "/" + second);
+            URI pending, approved, declined, leftPending, leftApproved;
+            try (var app = start(pg, keys); var ownerWeb = browser(); var memberWeb = browser(); var departingWeb = browser()) {
+                var service = app.getBean(OrganisationConnections.class);
+                service.resume(service.stage(handoff(api, owner, org, "enable")));
+                String ownerToken = csrf(signInAt(ownerWeb, owner, catalogue).body());
+                for (String env : List.of(first, second)) {
+                    assertThat(publish(ownerWeb, catalogue, ownerToken, env, "Staging").statusCode()).isEqualTo(303);
+                }
+                String memberToken = csrf(signInAt(memberWeb, member, firstPage).body());
+                String departingToken = csrf(signInAt(departingWeb, departing, firstPage).body());
+                declined = requestAccess(memberWeb, firstPage, memberToken);
+                assertThat(action(ownerWeb, declined, ownerToken, "decline").statusCode()).isEqualTo(303);
+                pending = requestAccess(memberWeb, firstPage, memberToken);
+                approved = requestAccess(memberWeb, secondPage, memberToken);
+                leftPending = requestAccess(departingWeb, firstPage, departingToken);
+                leftApproved = requestAccess(departingWeb, secondPage, departingToken);
+                for (URI detail : List.of(approved, leftApproved)) {
+                    assertThat(action(ownerWeb, detail, ownerToken, "approve").statusCode()).isEqualTo(303);
+                }
+            }
+
+            call(api, SOTTO.resolve(API + org + "/connection"), "DELETE", owner.cookie(), null, 204);
+            for (String env : List.of(first, second)) {
+                call(api, SOTTO.resolve("/environments/" + env + "/grants"), "POST", owner.cookie(),
+                        "{\"user_id\":\"" + member.identity().userId() + "\",\"enc_vault_key\":\"AQID\"}", 200);
+            }
+            call(api, SOTTO.resolve(members.getPath() + "/" + departing.identity().userId()), "DELETE", owner.cookie(), null, 200);
+
+            try (var app = start(pg, keys)) {
+                var db = app.getBean(JdbcTemplate.class);
+                await().atMost(Duration.ofSeconds(100)).until(() -> db.queryForObject(
+                        "SELECT active_attempt IS NULL FROM organisation_connections WHERE org_id = ?", Boolean.class, org));
+                assertThat(db.queryForList("SELECT state FROM access_requests WHERE org_id = ?", String.class, org))
+                        .containsExactlyInAnyOrder("Pending", "Pending", "Approved", "Approved", "Declined");
+                var service = app.getBean(OrganisationConnections.class);
+                service.resume(service.stage(handoff(api, owner, org, "enable")));
+                long started = System.nanoTime();
+                // Only the scheduler can produce these observations. No Access client is open.
+                await().atMost(Duration.ofSeconds(100)).until(() -> db.queryForObject(
+                        "SELECT count(*) FROM request_history WHERE actor_id IS NULL", Integer.class) == 4);
+                System.out.printf("Confirmed four open requests after reconnect in %d ms%n",
+                        Duration.ofNanos(System.nanoTime() - started).toMillis());
+                try (var ownerWeb = browser(); var memberWeb = browser(); var rejoined = browser()) {
+                    var direct = signInAt(memberWeb, member, pending);
+                    assertThat(direct.body()).contains("<dd>Access already granted</dd>", "Confirmed by Sotto", "Open in Sotto")
+                            .doesNotContain("<strong>Approved</strong>");
+                    assertThat(request(memberWeb, approved, null).body()).contains("<dd>Fulfilled</dd>", "<strong>Approved</strong>");
+                    assertThat(request(memberWeb, declined, null).body()).contains("<dd>Declined</dd>").doesNotContain("Confirmed by Sotto");
+                    assertThat(signInAt(ownerWeb, owner, leftApproved).body())
+                            .contains("<dd>Closed</dd>", "<strong>Approved</strong>", "Requester is no longer a member.");
+                    assertThat(request(ownerWeb, leftPending, null).body()).contains("<dd>Closed</dd>", "Requester is no longer a member.");
+                    addMember(api, owner, members, departing);
+                    String token = csrf(signInAt(rejoined, departing, firstPage).body());
+                    assertThat(requestAccess(rejoined, firstPage, token)).isNotEqualTo(leftPending);
+                }
+            }
+        }
+    }
+
+    private static URI requestAccess(HttpClient web, URI page, String token) throws Exception {
+        var response = submit(web, SETUP.resolve(page.getPath() + "/requests"), token, "");
+        assertThat(response.statusCode()).isEqualTo(303);
+        return SETUP.resolve(location(response));
+    }
+
+    private static void addMember(HttpClient api, Owner owner, URI members, Owner person) throws Exception {
+        call(api, members, "POST", owner.cookie(), "{\"role\":\"member\",\"user_id\":\"" + person.identity().userId() + "\"}", 201);
     }
 
     private static HttpResponse<String> confirm(HttpClient browser, URI uri, String csrf, String version) throws Exception {
