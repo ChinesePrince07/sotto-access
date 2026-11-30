@@ -7,18 +7,8 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.time.Instant;
 import java.util.Base64;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
-import com.authlete.hms.ComponentIdentifier;
-import com.authlete.hms.ComponentValueProvider;
-import com.authlete.hms.SignatureBaseBuilder;
-import com.authlete.hms.SignatureField;
-import com.authlete.hms.SignatureInputField;
-import com.authlete.hms.SignatureMetadata;
-import com.authlete.hms.SignatureMetadataParameters;
-import com.authlete.hms.impl.JoseHttpSigner;
 import com.nimbusds.jose.jwk.ECKey;
 
 record DeploymentProof(String input, String signature, String digest) {
@@ -32,14 +22,15 @@ record DeploymentProof(String input, String signature, String digest) {
 
     static DeploymentProof sign(Signer implementation, ECKey key, String method, URI target, byte[] body,
             Instant created) throws Exception {
+        if (implementation == Signer.AUTHLETE) {
+            var proof = uk.co.getsotto.access.sotto.DeploymentProof.sign(key, method, target, body, created);
+            return new DeploymentProof(proof.input(), proof.signature(), proof.digest());
+        }
         String digest = body == null ? null
                 : "sha-256=:" + Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(body)) + ":";
         String nonce = UUID.randomUUID().toString();
         Instant expires = created.plusSeconds(60);
-        return switch (implementation) {
-            case AUTHLETE -> authlete(key, method, target, digest, created, expires, nonce);
-            case JDK -> jdk(key, method, target, digest, created, expires, nonce);
-        };
+        return jdk(key, method, target, digest, created, expires, nonce);
     }
 
     void addTo(HttpRequest.Builder request) {
@@ -47,28 +38,6 @@ record DeploymentProof(String input, String signature, String digest) {
         if (digest != null) {
             request.header("Content-Digest", digest);
         }
-    }
-
-    private static DeploymentProof authlete(ECKey key, String method, URI target, String digest, Instant created,
-            Instant expires, String nonce) throws Exception {
-        var values = new ComponentValueProvider().setMethod(method).setTargetUri(target);
-        var methodComponent = new ComponentIdentifier("@method");
-        var targetComponent = new ComponentIdentifier("@target-uri");
-        var components = digest == null ? List.of(methodComponent, targetComponent)
-                : List.of(methodComponent, targetComponent, new ComponentIdentifier("content-digest"));
-        if (digest != null) {
-            values.setHeaders(Map.of("content-digest", List.of(digest)));
-        }
-        var parameters = new SignatureMetadataParameters()
-                .setCreated(created)
-                .setKeyid(key.getKeyID())
-                .setAlg(ALGORITHM)
-                .setNonce(nonce)
-                .setExpires(expires);
-        var metadata = new SignatureMetadata(components, parameters);
-        byte[] bytes = new SignatureBaseBuilder(values).build(metadata).sign(new JoseHttpSigner(key));
-        return new DeploymentProof(new SignatureInputField(Map.of(LABEL, metadata)).serialize(),
-                new SignatureField(Map.of(LABEL, bytes)).serialize(), digest);
     }
 
     private static DeploymentProof jdk(ECKey key, String method, URI target, String digest, Instant created,

@@ -1,0 +1,105 @@
+package uk.co.getsotto.access.sotto;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.json.JsonMapper;
+import uk.co.getsotto.access.identity.SottoRegistration;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+class SottoClientTest {
+    private final HttpClient http = mock(HttpClient.class);
+    private SottoClient client;
+    private final SottoClient.OrganisationCredential credential =
+            new SottoClient.OrganisationCredential("team-1", "sac_test");
+
+    @BeforeEach
+    void createClient() throws Exception {
+        var config = new SottoRegistration(URI.create("https://sotto.test/integrations/access/oidc"),
+                URI.create("https://access.test/login/oauth2/code/sotto"), "client", Path.of("priv"), Path.of("pub"));
+        client = new SottoClient(config, http, new ECKeyGenerator(Curve.P_256).keyID("client").generate(), new JsonMapper());
+    }
+
+    @SuppressWarnings("unchecked")
+    private void respond(int status, String body, String code) throws Exception {
+        HttpResponse<byte[]> reply = mock(HttpResponse.class);
+        when(reply.statusCode()).thenReturn(status);
+        when(reply.body()).thenReturn(body.getBytes(StandardCharsets.UTF_8));
+        when(reply.headers()).thenReturn(HttpHeaders.of(code == null ? Map.of() : Map.of("X-Sotto-Error-Code", List.of(code)),
+                (name, value) -> true));
+        when(http.send(any(), org.mockito.ArgumentMatchers.<HttpResponse.BodyHandler<byte[]>>any())).thenReturn(reply);
+    }
+
+    record Outcome(String status) {}
+
+    @Test
+    void retriesSignTheSameTargetWithFreshProofAndNoCredential() throws Exception {
+        respond(200, "{\"status\":\"purged\"}", null);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThat(client.signedGet("orgs/team-1/connection-status", Outcome.class).status()).isEqualTo("purged");
+        }
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        var first = requests.getAllValues().getFirst();
+        assertThat(first.uri().toString()).isEqualTo("https://sotto.test/integrations/access/v1/orgs/team-1/connection-status");
+        assertThat(first.headers().firstValue("Content-Digest")).isEmpty();
+        assertThat(first.headers().firstValue("Authorization")).isEmpty();
+        assertThat(first.headers().firstValue("Signature-Input")).isPresent()
+                .isNotEqualTo(requests.getValue().headers().firstValue("Signature-Input"));
+    }
+
+    @Test
+    void scopedReadsKeepCredentialsOnTheRegisteredOrganisation() throws Exception {
+        respond(404, "private body", "not_found");
+        assertThatThrownBy(() -> client.scopedGet(credential, "members/alice", Outcome.class))
+                .isInstanceOfSatisfying(SottoClient.Failure.class, f -> {
+                    assertThat(f.kind()).isEqualTo(SottoClient.Kind.NOT_FOUND);
+                    assertThat(f.status()).isEqualTo(404);
+                    assertThat(f.code()).isEqualTo("not_found");
+                });
+        var request = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).send(request.capture(), any());
+        assertThat(request.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team-1/members/alice");
+        assertThat(request.getValue().headers().firstValue("Authorization")).contains("Bearer sac_test");
+        assertThat(request.getValue().headers().firstValue("Cookie")).isEmpty();
+        for (String route : List.of("../team-2", "/orgs/team-2", "//other.test", "https://other.test", "%2e%2e/team-2")) {
+            assertThatThrownBy(() -> client.scopedGet(credential, route, Outcome.class))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        verifyNoMoreInteractions(http);
+    }
+
+    @Test
+    void preservesFailureSemanticsAndOmitsUpstreamBodies() throws Exception {
+        for (var entry : Map.of(401, SottoClient.Kind.UNAUTHENTICATED, 403, SottoClient.Kind.FORBIDDEN,
+                409, SottoClient.Kind.CONFLICT, 429, SottoClient.Kind.RATE_LIMITED, 503, SottoClient.Kind.UNAVAILABLE,
+                302, SottoClient.Kind.UNEXPECTED, 200, SottoClient.Kind.INVALID_RESPONSE).entrySet()) {
+            respond(entry.getKey(), "private body", null);
+            assertThatThrownBy(() -> client.signedPost("connection-attempts/redeem", Map.of("code", "example"), Outcome.class))
+                    .isInstanceOfSatisfying(SottoClient.Failure.class, f -> {
+                        assertThat(f.kind()).isEqualTo(entry.getValue());
+                        assertThat(f.getMessage()).doesNotContain("private body", "example");
+                    });
+        }
+        when(http.send(any(), any())).thenThrow(new HttpTimeoutException("timeout"));
+        assertThatThrownBy(() -> client.scopedGet(credential, "members/alice", Outcome.class))
+                .isInstanceOfSatisfying(SottoClient.Failure.class, f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.TIMEOUT));
+    }
+}
