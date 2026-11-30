@@ -29,8 +29,10 @@ class EnvironmentCataloguePostgresIT {
             Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
             source.setSchema("access");
             var db = new JdbcTemplate(source);
-            var connections = mock(OrganisationConnections.class);
-            var catalogue = new EnvironmentCatalogue(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+            var connections = mock(OrganisationConnections.class, withSettings().useConstructor("issuer", db, tx, null, null));
+            doCallRealMethod().when(connections).lockActive(any());
+            var catalogue = new EnvironmentCatalogue(connections, db, tx);
             var alice = new SottoIdentity("issuer", "alice");
             var member = authorised(db, connections, alice, "team");
             when(member.ownsEnvironment("env")).thenReturn(true);
@@ -64,13 +66,15 @@ class EnvironmentCataloguePostgresIT {
             when(member.ownsEnvironment("env")).thenThrow(mock(SottoClient.Failure.class));
             assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(SottoClient.Failure.class);
 
-            // A membership and ownership check that started before a confirmed purge still sees no labels.
-            doReturn(true).when(member).ownsEnvironment("env");
-            db.update("""
-                    UPDATE organisation_connections SET purge_confirmed = true, active_attempt = NULL, connection_id = NULL,
-                        credential = NULL, key_id = NULL WHERE issuer = ? AND org_id = 'team'
-                    """, alice.issuer());
-            assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
+            doAnswer(call -> {
+                // The worker commits after the label was read, while an ownership response is in flight.
+                db.update("""
+                        UPDATE organisation_connections SET purge_confirmed = true, active_attempt = NULL, connection_id = NULL,
+                            credential = NULL, key_id = NULL WHERE issuer = ? AND org_id = 'team'
+                        """, alice.issuer());
+                return true;
+            }).when(member).ownsEnvironment("env");
+            assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
         }
     }
 

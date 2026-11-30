@@ -49,7 +49,11 @@ public class EnvironmentCatalogue {
         for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
             if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);
         }
-        return new Page(List.copyOf(visible), member.scope().role().isAdminOrOwner(), rows.size() > PAGE_SIZE);
+        // Ownership checks can outlive a purge or rotation. Recheck the same connection after the final response.
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            return new Page(List.copyOf(visible), member.scope().role().isAdminOrOwner(), rows.size() > PAGE_SIZE);
+        });
     }
 
     void publish(SottoIdentity actor, String org, String environment, String suppliedLabel) throws Failure {
