@@ -35,7 +35,25 @@ class AccessRequests {
     }
     record Request(String label, String requester, String reason, String state) {}
     record Event(String state, String actor, Instant at) {}
-    record Detail(Request request, List<Event> history) {}
+    record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl, URI membersUrl) {
+        public boolean canReview() { return !mine && request.state().equals("Pending"); }
+        public boolean canWithdraw() { return mine && Action.WITHDRAW.accepts(request.state()); }
+    }
+    record QueueEntry(UUID id, String label, String requester, Instant submittedAt) {}
+    record QueuePage(List<QueueEntry> entries, boolean hasNext) {}
+    private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
+    private record Reference(String org, String env, String requester, String state) {}
+
+    enum Action {
+        APPROVE("Approved"), DECLINE("Declined"), WITHDRAW("Withdrawn");
+
+        final String outcome;
+        Action(String outcome) { this.outcome = outcome; }
+
+        boolean accepts(String state) {
+            return state.equals("Pending") || (this == WITHDRAW && state.equals("Approved"));
+        }
+    }
     static final class Missing extends RuntimeException {}
 
     Page inspect(SottoIdentity actor, String org, String env) {
@@ -107,28 +125,97 @@ class AccessRequests {
         return new Open(id, "Pending");
     }
 
-    Detail detail(SottoIdentity actor, UUID id) {
-        String org = db.query("SELECT org_id FROM access_requests WHERE issuer = ? AND id = ?",
-                rs -> rs.next() ? rs.getString(1) : null, actor.issuer(), id);
-        if (org == null) throw new Missing();
-        Member member;
+    private Reference reference(SottoIdentity actor, UUID id) {
+        var ref = db.query("SELECT org_id, env_id, requester_id, state FROM access_requests WHERE issuer = ? AND id = ?",
+                rs -> rs.next() ? new Reference(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
+                actor.issuer(), id);
+        if (ref == null) throw new Missing();
+        return ref;
+    }
+
+    private Member memberForRequest(SottoIdentity actor, String org) {
         try {
-            member = connections.requireMember(org, actor);
+            return connections.requireMember(org, actor);
         } catch (AccessDeniedException denied) {
             throw new Missing();
         }
+    }
+
+    void act(SottoIdentity actor, UUID id, Action action) {
+        var ref = reference(actor, id);
+        Member member = memberForRequest(actor, ref.org());
+        boolean mine = ref.requester().equals(actor.userId());
+        if (!mine && !member.scope().role().isAdminOrOwner()) throw new Missing();
+        if (mine != (action == Action.WITHDRAW)) throw new AccessDeniedException("Action unavailable to this person");
+
+        transaction.executeWithoutResult(tx -> {
+            // Reconnects invalidate the role check. Competing decisions must see the winning request state.
+            String state = db.query("""
+                    SELECT r.state FROM access_requests r JOIN organisation_connections c USING (issuer, org_id)
+                    WHERE r.id = ? AND r.issuer = ? AND r.org_id = ? AND r.requester_id = ? AND c.active_attempt = ?
+                    FOR SHARE OF c FOR UPDATE OF r
+                    """, rs -> rs.next() ? rs.getString(1) : null, id, member.issuer(), member.org(), ref.requester(), member.activeAttempt());
+            if (state == null) throw new Missing();
+            if (!action.accepts(state)) return;
+            db.update("UPDATE access_requests SET state = ? WHERE id = ?", action.outcome, id);
+            db.update("""
+                    INSERT INTO request_history (request_id, state, actor_id, recorded_at)
+                    VALUES (?, ?, ?, clock_timestamp())
+                    """, id, action.outcome, actor.userId());
+        });
+    }
+
+    QueuePage queue(SottoIdentity actor, String org, int page) {
+        Member member = connections.requireMember(org, actor);
+        if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Reviewer role required");
+        final int pageSize = 12;
+        var rows = db.query("""
+                SELECT r.id, r.label, r.requester_id, submission.recorded_at FROM access_requests r
+                JOIN organisation_connections c USING (issuer, org_id)
+                JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
+                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = 'Pending' AND r.requester_id <> ?
+                ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
+                """, (rs, i) -> new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()),
+                member.issuer(), member.org(), member.activeAttempt(), actor.userId(), pageSize + 1, (page - 1L) * pageSize);
+        return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize);
+    }
+
+    private Viewer viewer(SottoIdentity actor, Reference ref, boolean mine) {
+        if (mine && ref.state().equals("Pending")) {
+            try {
+                var check = connections.readiness(ref.org(), actor, ref.env());
+                if (check.facts().isPresent() && !check.facts().get().member()) throw new Missing();
+                // For an absent environment the adapter checks membership separately.
+                return new Viewer(check.activeAttempt(), check.facts().map(f -> !f.reviewerAvailable()).orElse(false));
+            } catch (AccessDeniedException denied) {
+                throw new Missing();
+            } catch (OrganisationConnections.MetadataUnavailable unavailable) {
+                // Guidance may be unavailable while a fresh role check can still authorise history and withdrawal.
+            }
+        }
+        Member member = memberForRequest(actor, ref.org());
+        if (!mine && !member.scope().role().isAdminOrOwner()) throw new Missing();
+        return new Viewer(member.activeAttempt(), false);
+    }
+
+    Detail detail(SottoIdentity actor, UUID id) {
+        var ref = reference(actor, id);
+        boolean mine = ref.requester().equals(actor.userId());
+        Viewer viewer = viewer(actor, ref, mine);
+        URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + ref.org() + "/");
         return transaction.execute(tx -> {
             Request request = db.query("""
                     SELECT r.label, r.requester_id, r.reason, r.state FROM access_requests r
                     JOIN organisation_connections c USING (issuer, org_id)
-                    WHERE r.issuer = ? AND r.org_id = ? AND r.id = ? AND c.active_attempt = ?
-                    AND (r.requester_id = ? OR ?) FOR SHARE OF r, c
+                    WHERE r.issuer = ? AND r.org_id = ? AND r.id = ? AND r.requester_id = ?
+                    AND c.active_attempt = ? FOR SHARE OF r, c
                     """, rs -> rs.next() ? new Request(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
-                    member.issuer(), org, id, member.activeAttempt(), actor.userId(), member.scope().role().isAdminOrOwner());
+                    actor.issuer(), ref.org(), id, ref.requester(), viewer.activeAttempt());
             if (request == null) throw new Missing();
             var history = db.query("SELECT state, actor_id, recorded_at FROM request_history WHERE request_id = ? ORDER BY id",
                     (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant()), id);
-            return new Detail(request, history);
+            return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
+                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"));
         });
     }
 }

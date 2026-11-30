@@ -18,7 +18,7 @@
         <p>You already have a grant for this environment.</p>
         <a th:href="${page.environmentUrl}">Open in Sotto</a>
     </section>
-    <section th:if="${!page.grantPresent and !page.reviewerAvailable}">
+    <section th:if="${!page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
         <p>Another admin or owner is needed to review your request.</p>
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>

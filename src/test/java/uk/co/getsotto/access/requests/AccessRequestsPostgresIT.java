@@ -3,6 +3,8 @@ package uk.co.getsotto.access.requests;
 import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -26,6 +28,7 @@ import uk.co.getsotto.access.sotto.ConnectionApi;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static uk.co.getsotto.access.requests.AccessRequests.Action.*;
 
 class AccessRequestsPostgresIT {
     private static final PostgreSQLContainer PG = new PostgreSQLContainer(
@@ -156,10 +159,117 @@ class AccessRequestsPostgresIT {
         assertThat(requests.detail(viewer, id).request().reason()).isEqualTo(reason);
         when(role.role()).thenReturn(ConnectionApi.Role.MEMBER);
         assertThatThrownBy(() -> requests.detail(viewer, id)).isInstanceOf(AccessRequests.Missing.class);
-        when(connections.requireMember(org, actor)).thenThrow(new AccessDeniedException("membership removed"));
+        ready(false, false, true);
         assertThatThrownBy(() -> requests.detail(actor, id)).isInstanceOf(AccessRequests.Missing.class);
         assertThatThrownBy(() -> requests.detail(new SottoIdentity("https://other.test", "alice"), id))
                 .isInstanceOf(AccessRequests.Missing.class);
+    }
+
+    @Test
+    void onlyAnotherReviewerCanDecideAndOnlyTheRequesterCanWithdraw() throws Exception {
+        UUID id = requests.submit(actor, org, "env", "deploy").open().id();
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        var scope = authorise(reviewer, ConnectionApi.Role.MEMBER);
+        assertThatThrownBy(() -> requests.queue(reviewer, org, 1)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE)).isInstanceOf(AccessRequests.Missing.class);
+        when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);
+        authorise(actor, ConnectionApi.Role.OWNER);
+        assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
+        assertThat(requests.queue(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(id);
+        assertThatThrownBy(() -> requests.act(actor, id, DECLINE)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, WITHDRAW)).isInstanceOf(AccessDeniedException.class);
+
+        ready(true, false, false);
+        assertThat(requests.detail(actor, id).needsReviewer()).isTrue();
+        ready(true, false, true);
+        requests.act(reviewer, id, APPROVE);
+        requests.act(reviewer, id, DECLINE);
+        var approved = requests.detail(actor, id);
+        assertThat(approved.request().state()).isEqualTo("Approved");
+        assertThat(approved.canWithdraw()).isTrue();
+        assertThat(requests.queue(reviewer, org, 1).entries()).isEmpty();
+        requests.act(actor, id, WITHDRAW);
+        requests.act(actor, id, WITHDRAW);
+        var withdrawn = requests.detail(reviewer, id);
+        assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
+        assertThat(withdrawn.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Withdrawn");
+        assertThat(withdrawn.history()).extracting(AccessRequests.Event::actor).containsExactly("alice", "reviewer", "alice");
+    }
+
+    @Test
+    void queueShowsTheOldestPendingRequestsFirstAcrossPages() {
+        authorise(actor, ConnectionApi.Role.OWNER);
+        requests.submit(actor, org, "env", null);
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < 13; i++) {
+            var other = new SottoIdentity(actor.issuer(), "member" + i);
+            when(connections.readiness(org, other, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt,
+                    Optional.of(new ConnectionApi.Readiness(true, false, true))));
+            ids.add(requests.submit(other, org, "env", null).open().id());
+        }
+        var first = requests.queue(actor, org, 1);
+        assertThat(first.hasNext()).isTrue();
+        assertThat(first.entries()).extracting(AccessRequests.QueueEntry::id).containsExactlyElementsOf(ids.subList(0, 12));
+        var second = requests.queue(actor, org, 2);
+        assertThat(second.hasNext()).isFalse();
+        assertThat(second.entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(ids.getLast());
+    }
+
+    @Test
+    void requesterCanWithdrawWhenOnlyReviewerAvailabilityIsUnavailable() {
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+        when(connections.readiness(org, actor, "env")).thenThrow(new OrganisationConnections.MetadataUnavailable());
+        assertThat(requests.detail(actor, id).canWithdraw()).isTrue();
+        when(connections.requireMember(org, actor)).thenThrow(new AccessDeniedException("membership removed"));
+        assertThatThrownBy(() -> requests.detail(actor, id)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW)).isInstanceOf(AccessRequests.Missing.class);
+    }
+
+    @Test
+    void competingReviewsAndWithdrawalsSerialiseOnTheRequest() throws Exception {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        UUID first = requests.submit(actor, org, "env", null).open().id();
+        race(first, () -> requests.act(reviewer, first, APPROVE), () -> requests.act(reviewer, first, DECLINE));
+        var decided = requests.detail(actor, first);
+        assertThat(decided.request().state()).isIn("Approved", "Declined");
+        assertThat(decided.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", decided.request().state());
+        requests.act(actor, first, WITHDRAW);
+
+        UUID second = requests.submit(actor, org, "env", null).open().id();
+        race(second, () -> requests.act(reviewer, second, APPROVE), () -> requests.act(actor, second, WITHDRAW));
+        var withdrawn = requests.detail(actor, second);
+        assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
+        assertThat(withdrawn.history().stream().map(AccessRequests.Event::state).toList()).isIn(
+                List.of("Pending", "Withdrawn"), List.of("Pending", "Approved", "Withdrawn"));
+    }
+
+    private void race(UUID id, Runnable first, Runnable second) throws Exception {
+        try (var workers = Executors.newFixedThreadPool(2); var blocker = source.getConnection()) {
+            blocker.setAutoCommit(false);
+            try (var lock = blocker.prepareStatement("SELECT id FROM access_requests WHERE id = ? FOR UPDATE")) {
+                lock.setObject(1, id);
+                lock.executeQuery().close();
+                var left = workers.submit(first);
+                var right = workers.submit(second);
+                try {
+                    var deadline = Instant.now().plusSeconds(10);
+                    int waiting;
+                    do {
+                        waiting = db.queryForObject("""
+                                SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+                                AND wait_event_type = 'Lock' AND query LIKE '%access_requests%'
+                                """, Integer.class);
+                        if (waiting < 2) Thread.sleep(10);
+                    } while (waiting < 2 && Instant.now().isBefore(deadline));
+                    assertThat(waiting).isEqualTo(2);
+                } finally {
+                    blocker.rollback();
+                }
+                left.get(10, TimeUnit.SECONDS);
+                right.get(10, TimeUnit.SECONDS);
+            }
+        }
     }
 
     @Test
