@@ -35,7 +35,8 @@ class ConnectionRecoveryPostgresIT {
         when(api.redeem("code")).thenReturn(stage);
         when(api.confirm(stage.attempt(), stage.token())).thenThrow(unavailable).thenReturn(UUID.randomUUID());
         when(api.lifecycle(stage.org())).thenReturn(ConnectionApi.Lifecycle.CONNECTED);
-        when(api.isMember(stage.org(), stage.token(), actor.userId())).thenReturn(true);
+        when(api.membership(stage.org(), stage.token(), actor.userId()))
+                .thenReturn(java.util.Optional.of(mock(ConnectionApi.Membership.class)));
 
         try (var pg = new PostgreSQLContainer("postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8")) {
             pg.start();

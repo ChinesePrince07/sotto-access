@@ -1,6 +1,7 @@
 package uk.co.getsotto.access.sotto;
 
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -51,15 +52,52 @@ public class ConnectionApi {
         };
     }
 
-    public boolean isMember(String org, String token, String user) throws SottoClient.Failure {
+    public enum Role {
+        OWNER, ADMIN, MEMBER;
+
+        public boolean canPublish() { return this == OWNER || this == ADMIN; }
+    }
+
+    /** Freshly verified for one request. The scoped credential stays inside this adapter. */
+    public final class Membership {
+        private final SottoClient.OrganisationCredential credential;
+        private final Role role;
+
+        private Membership(SottoClient.OrganisationCredential credential, Role role) {
+            this.credential = credential;
+            this.role = role;
+        }
+
+        public Role role() { return role; }
+
+        public boolean ownsEnvironment(String environment) throws SottoClient.Failure {
+            if (!identifier(environment)) throw new IllegalArgumentException("Invalid environment identifier");
+            JsonNode data;
+            try {
+                data = client.scopedGet(credential, "environments/" + environment, JsonNode.class);
+            } catch (SottoClient.Failure failure) {
+                if (failure.kind() == SottoClient.Kind.NOT_FOUND && "not_found".equals(failure.code())) return false;
+                throw failure;
+            }
+            var belongs = data.path("environment_belongs");
+            if (!belongs.isBoolean() || !belongs.asBoolean()) throw invalid();
+            return true;
+        }
+    }
+
+    public Optional<Membership> membership(String org, String token, String user) throws SottoClient.Failure {
         if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
-        var data = client.scopedGet(new SottoClient.OrganisationCredential(org, token), "members/" + user, JsonNode.class);
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var data = client.scopedGet(credential, "members/" + user, JsonNode.class);
         var role = data.path("role");
-        if (role.isNull()) return false;
-        return switch (role.asString("")) {
-            case "owner", "admin", "member" -> true;
+        if (role.isNull()) return Optional.empty();
+        Role current = switch (role.asString("")) {
+            case "owner" -> Role.OWNER;
+            case "admin" -> Role.ADMIN;
+            case "member" -> Role.MEMBER;
             default -> throw invalid();
         };
+        return Optional.of(new Membership(credential, current));
     }
 
     public static boolean identifier(String value) {
