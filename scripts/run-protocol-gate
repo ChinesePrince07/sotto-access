@@ -9,7 +9,7 @@ maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
-if [[ ${1:-} == --application || ${1:-} == --connections ]]; then
+if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue ]]; then
     mode=$1
     shift
     sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
@@ -18,10 +18,11 @@ if [[ ${1:-} == --application || ${1:-} == --connections ]]; then
     callback_scheme=https
     test_class=ApplicationSignInIT
     if [[ $mode == --connections ]]; then test_class=OrganisationConnectionsIT; fi
+    if [[ $mode == --catalogue ]]; then test_class=EnvironmentCatalogueIT; fi
     maven_args+=("-Dit.test=$test_class")
 fi
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -93,7 +94,7 @@ if [[ "$callback_scheme" == https ]]; then
 fi
 
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == OrganisationConnectionsIT ]]; then
+if [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT ]]; then
     # The pinned fixture exposes its owner lifecycle switch only in standalone check mode.
     # Supply its normal production setup registration when it launches our test server.
     server="$scratch_dir/connection-server"
