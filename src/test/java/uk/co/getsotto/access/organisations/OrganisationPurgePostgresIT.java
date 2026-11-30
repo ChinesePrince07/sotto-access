@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.organisations;
 
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -18,10 +20,12 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.requests.RequestRetention;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.Mockito.*;
 import static uk.co.getsotto.access.sotto.ConnectionApi.Lifecycle.*;
@@ -105,6 +109,59 @@ class OrganisationPurgePostgresIT {
         assertRecords(issuer, "removed", removed, 0);
         assertRecords(issuer, "survivor", survivor, 1);
         assertRecords("other", "removed", otherIssuer, 1);
+    }
+
+    @Test
+    void waitingForRestoreSuppressesSetupAndPurgeAndSurvivesFailedRelease() throws Exception {
+        UUID request = seed(issuer, "waiting");
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api);
+        var purge = new OrganisationPurge(issuer, db, tx, api);
+        var retention = mock(RequestRetention.class);
+        var worker = new OrganisationRestore(issuer, db, tx, api, retention, purge);
+        var attempt = db.queryForObject("SELECT attempt_id FROM connection_attempts WHERE issuer = ?", UUID.class, issuer);
+        var retry = db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ?", Timestamp.class, issuer);
+        connections.retryPending();
+        purge.checkDue();
+        assertThat(connections.resume(new OrganisationConnections.Attempt("waiting", attempt))).isEqualTo(OrganisationConnections.State.RESTART);
+        assertThat(connections.forMember("waiting", new SottoIdentity(issuer, "owner"))).isEqualTo(OrganisationConnections.State.FORBIDDEN);
+        verifyNoInteractions(api);
+        assertThat(db.queryForObject("SELECT retry_at FROM connection_attempts WHERE issuer = ?", Timestamp.class, issuer)).isEqualTo(retry);
+
+        when(api.redeem("new")).thenReturn(new ConnectionApi.Stage("waiting", UUID.randomUUID(), "new token"));
+        assertThatThrownBy(() -> connections.stage("new")).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        db.update("UPDATE organisation_connections SET next_lifecycle_check = NULL WHERE issuer = ?", issuer);
+        when(api.lifecycle("waiting")).thenReturn(DELETION_PENDING, DISCONNECTED, DISCONNECTED);
+        doThrow(new DataIntegrityViolationException("expiry interrupted")).doNothing()
+                .when(retention).expireRestored("waiting");
+        for (int i = 0; i < 2; i++) {
+            db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+            worker.checkDue();
+            assertThat(db.queryForObject("SELECT count(*) FROM available_organisation_connections WHERE issuer = ?", Integer.class, issuer)).isZero();
+            assertRecords(issuer, "waiting", request, 1);
+        }
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        worker.checkDue();
+        assertThat(db.queryForObject("SELECT credential IS NULL AND next_lifecycle_check IS NOT NULL FROM available_organisation_connections WHERE issuer = ?", Boolean.class, issuer)).isTrue();
+        verify(retention, times(2)).expireRestored("waiting");
+    }
+
+    @Test
+    void anEarlierLookupCannotReleaseAnOrganisationAfterAnotherReplicaHasReclaimedIt() throws Exception {
+        seed(issuer, "waiting");
+        db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+        var retention = mock(RequestRetention.class);
+        var purge = new OrganisationPurge(issuer, db, tx, api);
+        var worker = new OrganisationRestore(issuer, db, tx, api, retention, purge);
+        when(api.lifecycle("waiting")).thenAnswer(call -> {
+            // The first worker is still waiting for its reply when the second lease becomes due.
+            db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
+            worker.checkDue();
+            return CONNECTED;
+        }).thenReturn(DELETION_PENDING);
+        worker.checkDue();
+        assertThat(db.queryForObject("SELECT count(*) FROM available_organisation_connections WHERE issuer = ?", Integer.class, issuer)).isZero();
+        verifyNoInteractions(retention);
     }
 
     @EnableTransactionManagement
