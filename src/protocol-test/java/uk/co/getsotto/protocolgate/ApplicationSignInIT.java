@@ -88,6 +88,23 @@ class ApplicationSignInIT {
     }
 
     @Test
+    void twoTabsCanCompleteTheirOwnSignInInReverseOrder() throws Exception {
+        try (var browser = FIXTURE.httpClient()) {
+            String sottoCookie = loginToSotto(browser);
+            var first = begin(browser);
+            var second = request(browser, ACCESS.resolve("/oauth2/authorization/sotto"), first.cookie());
+            URI firstCallback = location(request(browser, first.authorisation(), sottoCookie));
+            URI secondCallback = location(request(browser, location(second), sottoCookie));
+            var secondLogin = request(browser, secondCallback, first.cookie());
+            assertThat(secondLogin.statusCode()).isEqualTo(302);
+            assertThat(ACCESS.resolve(location(secondLogin))).isEqualTo(ACCESS);
+            var firstLogin = request(browser, firstCallback, cookie(secondLogin, COOKIE));
+            assertThat(firstLogin.statusCode()).isEqualTo(302);
+            assertThat(ACCESS.resolve(location(firstLogin))).isEqualTo(ACCESS.resolve(RETURN));
+        }
+    }
+
+    @Test
     void rejectsUncorrelatedCallbacksAndAlteredNonces() throws Exception {
         try (var browser = FIXTURE.httpClient()) {
             String sottoCookie = loginToSotto(browser);
