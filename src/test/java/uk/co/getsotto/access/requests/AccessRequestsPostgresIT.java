@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.identity.SottoIdentity;
@@ -41,6 +42,8 @@ class AccessRequestsPostgresIT {
     private final String org = UUID.randomUUID().toString();
     private final UUID attempt = UUID.randomUUID();
     private AccessRequests requests;
+    private EnvironmentUnpublication publication;
+    private TransactionTemplate tx;
 
     @BeforeAll
     static void migrate() {
@@ -64,7 +67,9 @@ class AccessRequestsPostgresIT {
                 actor.issuer(), org);
         authorise(actor, ConnectionApi.Role.MEMBER);
         ready(true, false, true);
-        requests = new AccessRequests(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
+        tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        requests = new AccessRequests(connections, db, tx);
+        publication = new EnvironmentUnpublication(connections, db, tx);
     }
 
     private ConnectionApi.Membership authorise(SottoIdentity viewer, ConnectionApi.Role role) {
@@ -275,8 +280,6 @@ class AccessRequestsPostgresIT {
 
     @Test
     void unpublicationClosesOnlyOpenRequestsAndPreservesTheirHistory() {
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        var publication = new EnvironmentUnpublication(connections, db, tx);
         var manager = new SottoIdentity(actor.issuer(), "manager");
         var role = authorise(manager, ConnectionApi.Role.ADMIN);
         UUID declined = requests.submit(actor, org, "env", null).open().id();
@@ -328,7 +331,6 @@ class AccessRequestsPostgresIT {
 
     @Test
     void aFailedClosureEntryRollsBackBothUnpublicationAndRequestClosure() {
-        var publication = new EnvironmentUnpublication(connections, db, new TransactionTemplate(new DataSourceTransactionManager(source)));
         authorise(actor, ConnectionApi.Role.OWNER);
         UUID id = requests.submit(actor, org, "env", null).open().id();
         var preview = publication.preview(actor, org, "env");
@@ -344,8 +346,9 @@ class AccessRequestsPostgresIT {
 
     @Test
     void aSubmissionHoldingThePublicationLockIsIncludedInClosure() throws Exception {
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        var publication = new EnvironmentUnpublication(connections, db, tx);
+        var repeatable = new TransactionTemplate(tx.getTransactionManager());
+        repeatable.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        publication = new EnvironmentUnpublication(connections, db, repeatable);
         authorise(actor, ConnectionApi.Role.OWNER);
         var preview = publication.preview(actor, org, "env");
         assertThat(preview.pending()).isZero();
@@ -365,8 +368,6 @@ class AccessRequestsPostgresIT {
 
     @Test
     void anUnpublicationHoldingThePublicationLockRejectsWaitingSubmissions() throws Exception {
-        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-        var publication = new EnvironmentUnpublication(connections, db, tx);
         authorise(actor, ConnectionApi.Role.OWNER);
         var preview = publication.preview(actor, org, "env");
         try (var worker = Executors.newSingleThreadExecutor()) {

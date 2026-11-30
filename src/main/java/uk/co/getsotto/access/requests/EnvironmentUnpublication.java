@@ -4,6 +4,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
@@ -22,7 +23,9 @@ class EnvironmentUnpublication {
     EnvironmentUnpublication(OrganisationConnections connections, JdbcTemplate db, TransactionTemplate transaction) {
         this.connections = connections;
         this.db = db;
-        this.transaction = transaction;
+        // The closure query needs a new snapshot after waiting for an in-flight submission.
+        this.transaction = new TransactionTemplate(transaction.getTransactionManager(), transaction);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
     }
 
     private Member manager(SottoIdentity actor, String org, String env) {
