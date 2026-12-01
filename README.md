@@ -222,6 +222,19 @@ stays unavailable until Access checks its status with Sotto and removes expired
 history. The self hosted recovery procedure supports backups up to 30 days old.
 [Backup and restore runbook](docs/backup-restore.md)
 
+## Cloud pilot policy
+
+For a pilot Access deployment registered against a Cloud issuer, set
+`ACCESS_CLOUD_POLICY_ENABLED=true`. Keep the default for self hosted
+installations. Access fetches the current decision from Sotto before protected
+reads and actions. During the export window, authorised members can read
+history and withdraw their own open requests. Reviews and new submissions
+require collaboration eligibility. When a policy check is unavailable, Access
+returns a retry message without showing request data.
+
+The pilot uses existing connections and publications. Cloud publication changes
+are disabled until the pilot defines their authorisation rules. [Cloud protocol gate](docs/protocol-gate.md#cloud-request-policy)
+
 ## Licence
 
 Sotto Access is licensed under the [Apache License 2.0](LICENSE).
