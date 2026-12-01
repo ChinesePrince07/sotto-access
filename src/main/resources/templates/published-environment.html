@@ -10,6 +10,7 @@
 <main>
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
     <h1 th:text="${page.label}"></h1>
+    <p th:unless="${page.submissionAllowed}">Sotto Cloud currently allows you to read request history and withdraw your own open requests.</p>
     <section th:if="${page.open != null}">
         <p>Your request is <strong th:text="${page.open.state}"></strong>.</p>
         <a th:href="@{/requests/{id}(id=${page.open.id})}">View your request</a>
@@ -18,7 +19,7 @@
         <p>You already have a grant for this environment.</p>
         <a th:href="${page.environmentUrl}">Open in Sotto</a>
     </section>
-    <section th:if="${!page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
+    <section th:if="${page.submissionAllowed and !page.grantPresent and !page.reviewerAvailable and (page.open == null or page.open.state == 'Pending')}">
         <p>Another admin or owner is needed to review your request.</p>
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>

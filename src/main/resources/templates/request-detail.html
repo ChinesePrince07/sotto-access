@@ -10,6 +10,7 @@
 <body>
 <main>
     <h1 th:text="${detail.request.label}"></h1>
+    <p th:unless="${detail.eligibility.submit}">Sotto Cloud currently allows you to read request history and withdraw your own open requests.</p>
     <dl>
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
         <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"

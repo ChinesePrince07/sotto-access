@@ -115,6 +115,11 @@ class RequestController {
         return message(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
     }
 
+    @ExceptionHandler(AccessRequests.EligibilityDenied.class)
+    String ineligible(HttpServletResponse response, Model model) {
+        return message(response, model, 403, "Your current Sotto Cloud eligibility does not allow this action.");
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     String forbidden(HttpServletResponse response, Model model) {
         return message(response, model, 403, "You do not have permission for this action.");

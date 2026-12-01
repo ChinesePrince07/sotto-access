@@ -10,6 +10,7 @@
 <main>
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
     <h1>Review queue</h1>
+    <p th:unless="${queue.reviewAllowed}">Your current Sotto Cloud eligibility allows reading request history. Review actions are unavailable.</p>
     <p th:if="${queue.entries.isEmpty()}">No pending requests to review on this page.</p>
     <ul th:unless="${queue.entries.isEmpty()}">
         <li th:each="entry : ${queue.entries}">
