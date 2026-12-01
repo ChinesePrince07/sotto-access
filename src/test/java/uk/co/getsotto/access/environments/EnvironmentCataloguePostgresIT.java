@@ -30,7 +30,7 @@ class EnvironmentCataloguePostgresIT {
             source.setSchema("access");
             var db = new JdbcTemplate(source);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-            var connections = mock(OrganisationConnections.class, withSettings().useConstructor("issuer", db, tx, null, null));
+            var connections = mock(OrganisationConnections.class, withSettings().useConstructor("issuer", db, tx, null, null, false));
             doCallRealMethod().when(connections).lockActive(any());
             var catalogue = new EnvironmentCatalogue(connections, db, tx);
             var alice = new SottoIdentity("issuer", "alice");
