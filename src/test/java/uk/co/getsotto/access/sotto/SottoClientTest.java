@@ -119,6 +119,29 @@ class SottoClientTest {
     }
 
     @Test
+    void readsOnlyAnOrganisationScopedBooleanEligibilityDecision() throws Exception {
+        var api = new ConnectionApi(client);
+        String export = """
+                {"submit":false,"review":false,"read_history":true,"withdraw_own":true}
+                """;
+        respond(200, export, null);
+        assertThat(api.eligibility("team", "test", "alice")).isEqualTo(new ConnectionApi.Eligibility(false, false, true, true));
+        var request = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http).send(request.capture(), any());
+        assertThat(request.getValue().uri().getPath()).isEqualTo("/integrations/access/v1/orgs/team/members/alice/eligibility");
+        assertThat(request.getValue().headers().firstValue("Authorization")).contains("Bearer test");
+        assertThat(request.getValue().headers().firstValue("Cookie")).isEmpty();
+        for (String invalid : List.of(export.replace("false", "\"false\""), export.replace(",\"read_history\":true", ""))) {
+            respond(200, invalid, null);
+            assertThatThrownBy(() -> api.eligibility("team", "test", "alice")).isInstanceOfSatisfying(SottoClient.Failure.class,
+                    failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.INVALID_RESPONSE));
+        }
+        respond(503, "", "unavailable");
+        assertThatThrownBy(() -> api.eligibility("team", "test", "alice")).isInstanceOfSatisfying(SottoClient.Failure.class,
+                failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.UNAVAILABLE));
+    }
+
+    @Test
     void bindsReadinessToTheMemberAndRequiresEveryFact() throws Exception {
         var api = new ConnectionApi(client);
         String ready = "{\"environment_belongs\":true,\"member\":true,\"grant_present\":false,\"reviewer_available\":false}";

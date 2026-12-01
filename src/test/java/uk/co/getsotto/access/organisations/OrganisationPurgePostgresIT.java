@@ -93,7 +93,7 @@ class OrganisationPurgePostgresIT {
                     WHERE issuer = ? AND org_id = 'removed'
                     """, Boolean.class, issuer)).isTrue();
             assertRecords(issuer, "removed", removed, 1);
-            var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api);
+            var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api, false);
             assertThat(connections.forMember("removed", new SottoIdentity(issuer, "owner")))
                     .isEqualTo(OrganisationConnections.State.FORBIDDEN);
             var attempt = db.queryForObject("SELECT attempt_id FROM connection_attempts WHERE issuer = ? AND org_id = 'removed'", UUID.class, issuer);
@@ -118,7 +118,7 @@ class OrganisationPurgePostgresIT {
     void waitingForRestoreSuppressesSetupAndPurgeAndSurvivesFailedRelease() throws Exception {
         UUID request = seed(issuer, "waiting");
         db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE issuer = ?", issuer);
-        var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api);
+        var connections = new OrganisationConnections(issuer, db, tx, mock(CredentialKeys.class), api, false);
         var purge = new OrganisationPurge(issuer, db, tx, api);
         var retention = mock(RequestRetention.class);
         var worker = new OrganisationRestore(issuer, db, tx, api, retention, purge);
@@ -223,7 +223,7 @@ class OrganisationPurgePostgresIT {
         try (var app = new AnnotationConfigApplicationContext(); var threads = Executors.newFixedThreadPool(2)) {
             app.register(Transactions.class);
             app.registerBean(DataSourceTransactionManager.class, () -> (DataSourceTransactionManager) tx.getTransactionManager());
-            app.registerBean(OrganisationConnections.class, () -> new OrganisationConnections(issuer, db, tx, keys, api));
+            app.registerBean(OrganisationConnections.class, () -> new OrganisationConnections(issuer, db, tx, keys, api, false));
             app.refresh();
             var setup = threads.submit(() -> app.getBean(OrganisationConnections.class).stage("handoff"));
             try {

@@ -50,7 +50,7 @@ class ConnectionRecoveryPostgresIT {
             Path file = directory.resolve("keys");
             Files.writeString(file, "current=active\nactive=" + Base64.getEncoder().encodeToString(generator.generateKey().getEncoded()));
             var keys = new CredentialKeys(file);
-            var service = new OrganisationConnections(issuer, db, tx, keys, api);
+            var service = new OrganisationConnections(issuer, db, tx, keys, api, false);
             var attempt = service.stage("code");
             var purges = new OrganisationPurge(issuer, db, tx, api);
             purges.checkDue();
@@ -63,14 +63,14 @@ class ConnectionRecoveryPostgresIT {
             assertThat(new String(encrypted, StandardCharsets.ISO_8859_1)).doesNotContain(stage.token());
             assertThat(db.queryForObject("SELECT verified FROM connection_attempts", Boolean.class)).isTrue();
 
-            var restarted = new OrganisationConnections(issuer, db, tx, keys, api);
+            var restarted = new OrganisationConnections(issuer, db, tx, keys, api, false);
             assertThat(restarted.resume(attempt)).isEqualTo(ACTIVE);
             verify(api, times(1)).verify(stage.attempt(), stage.token());
             assertThat(restarted.forMember(stage.org(), actor)).isEqualTo(ACTIVE);
             assertThat(db.queryForObject("SELECT credential FROM organisation_connections", byte[].class)).isEqualTo(encrypted);
 
             Files.writeString(file, "current=active\nactive=" + Base64.getEncoder().encodeToString(generator.generateKey().getEncoded()));
-            var wrongKey = new OrganisationConnections(issuer, db, tx, new CredentialKeys(file), api);
+            var wrongKey = new OrganisationConnections(issuer, db, tx, new CredentialKeys(file), api, false);
             assertThat(wrongKey.forMember(stage.org(), actor)).isEqualTo(UNAVAILABLE);
             when(api.lifecycle(stage.org())).thenThrow(unavailable).thenReturn(ConnectionApi.Lifecycle.DISCONNECTED);
             assertThat(restarted.forMember(stage.org(), actor)).isEqualTo(UNAVAILABLE);

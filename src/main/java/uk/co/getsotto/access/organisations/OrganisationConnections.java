@@ -33,14 +33,16 @@ public class OrganisationConnections {
     private final TransactionTemplate transaction;
     private final CredentialKeys keys;
     private final ConnectionApi sotto;
+    private final boolean cloudPolicyEnabled;
 
     OrganisationConnections(String issuer, JdbcTemplate db, TransactionTemplate transaction, CredentialKeys keys,
-            ConnectionApi sotto) {
+            ConnectionApi sotto, boolean cloudPolicyEnabled) {
         this.issuer = issuer;
         this.db = db;
         this.transaction = transaction;
         this.keys = keys;
         this.sotto = sotto;
+        this.cloudPolicyEnabled = cloudPolicyEnabled;
     }
 
     @Transactional(rollbackFor = Failure.class)
@@ -238,6 +240,15 @@ public class OrganisationConnections {
             // A foreign environment supplies no membership fact. Preserve the organisation access check on that path.
             if (facts.isEmpty() && sotto.membership(org, token, actor.userId()).isEmpty()) throw denied();
             return new ReadinessCheck(attempt, facts);
+        });
+    }
+
+    public boolean cloudPolicyEnabled() { return cloudPolicyEnabled; }
+
+    public ConnectionApi.Eligibility eligibility(String org, SottoIdentity actor, UUID expectedAttempt) {
+        return withActive(org, actor, (attempt, token) -> {
+            if (!attempt.equals(expectedAttempt)) throw new MetadataUnavailable();
+            return sotto.eligibility(org, token, actor.userId());
         });
     }
 
