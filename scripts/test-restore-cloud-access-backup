@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Exercise the Cloud archive checks without contacting Cloud Storage."""
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+
+restore_cloud = runpy.run_path(str(Path(__file__).with_name("restore-cloud-access-backup")))["restore"]
+now = datetime.now(timezone.utc)
+
+
+def uri(created):
+    return f"gs://fixture/access/{created:%Y%m%dT%H%M%SZ}.dump"
+
+
+class CloudBackupRestoreTest(unittest.TestCase):
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
+    def test_imports_only_the_checked_generation(self, run, describe):
+        dump = uri(now - timedelta(days=1))
+        describe.return_value = json.dumps({"timeCreated": now.isoformat(), "generation": "12"})
+
+        def download_or_restore(command, *, check):
+            self.assertTrue(check)
+            if command[0] == "gcloud":
+                self.assertEqual(command[1:4], ["storage", "cp", dump + "#12"])
+                Path(command[4]).write_bytes(b"fixture archive")
+            else:
+                self.assertEqual(command[0].name, "restore-access-backup")
+                self.assertEqual(command[1].read_bytes(), b"fixture archive")
+
+        run.side_effect = download_or_restore
+        restore_cloud(dump)
+        self.assertEqual(run.call_count, 2)
+        self.assertFalse(run.call_args.args[0][1].exists())
+
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
+    def test_rejects_an_expired_dump_name_before_the_lookup(self, run, describe):
+        with self.assertRaisesRegex(ValueError, "outside the 30 day restore window"):
+            restore_cloud(uri(now - timedelta(days=30)))
+        describe.assert_not_called()
+        run.assert_not_called()
+
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
+    def test_rejects_an_expired_or_unversioned_object_before_download(self, run, describe):
+        for metadata in [
+            {"timeCreated": (now - timedelta(days=30)).isoformat(), "generation": "12"},
+            {"timeCreated": now.isoformat(), "generation": "*"},
+        ]:
+            with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+                describe.return_value = json.dumps(metadata)
+                restore_cloud(uri(now))
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
