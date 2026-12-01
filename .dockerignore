@@ -1,0 +1,7 @@
+**
+!Dockerfile
+!LICENSE
+!NOTICE
+!target/
+target/*
+!target/sotto-access-*.jar
