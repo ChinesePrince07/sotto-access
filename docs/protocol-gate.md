@@ -197,3 +197,22 @@ done
 | Published upstream | With GitHub CLI access, cosign, jq and Docker Buildx installed, run `scripts/verify-sotto-release`. It checks the stable Sotto release, tag revision, signed schema bytes and both Linux architectures for the server and web images. Keep the two returned digests with the Access image digest. |
 
 The Access image workflow runs on a version tag matching the Maven project version. It checks the upstream release before publishing the Linux amd64 and arm64 images, attaches BuildKit provenance and records the image references in its summary. A successful source rehearsal qualifies these inputs for review. Record the published digests before designating a supported pair.
+
+## Cloud request policy
+
+Cloud qualification pins the canonical contract in `contracts/sotto/cloud`.
+The original pin remains the contract used by the self hosted release
+verifier. Check out the Cloud revision in a clean Sotto checkout, then run
+the paired gate through the same Caddy fixture.
+
+```sh
+git -C /tmp/sotto-protocol-gate checkout --detach "$(cat contracts/sotto/cloud/revision)"
+scripts/run-protocol-gate --cloud /tmp/sotto-protocol-gate /tmp/sotto-fixture-caddy
+```
+
+The test seeds two connected organisations with the normal self hosted setup
+handshake. It restarts the fixture issuer in Cloud mode to exercise the policy
+while pilot enrolment is pending. The member and reviewer keep their Access
+sessions while their coverage changes. The test checks the approval and
+withdrawal history, the export window, hidden data on an unavailable policy
+read and isolation between the two organisations.

@@ -13,10 +13,12 @@ import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.Member;
 import uk.co.getsotto.access.sotto.ConnectionApi;
+import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 
 @Service
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class AccessRequests {
+    private static final Eligibility SELF_HOSTED = new Eligibility(true, true, true, true);
     private final OrganisationConnections connections;
     private final JdbcTemplate db;
     private final TransactionTemplate transaction;
@@ -30,17 +32,18 @@ class AccessRequests {
     private record Target(String issuer, String org, String env, String requester) {}
     record Open(UUID id, String state) {}
     record Page(String label, Open open, boolean grantPresent, boolean reviewerAvailable,
-                URI environmentUrl, URI membersUrl, String problem) {
-        public boolean canSubmit() { return open == null && !grantPresent && reviewerAvailable; }
+                URI environmentUrl, URI membersUrl, String problem, boolean submissionAllowed) {
+        public boolean canSubmit() { return submissionAllowed && open == null && !grantPresent && reviewerAvailable; }
     }
     record Request(String label, String requester, String reason, String state) {}
     record Event(String state, String actor, Instant at, String closureReason) {}
-    record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl, URI membersUrl) {
-        public boolean canReview() { return !mine && request.state().equals("Pending"); }
-        public boolean canWithdraw() { return mine && Action.WITHDRAW.accepts(request.state()); }
+    record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
+                  URI membersUrl, Eligibility eligibility) {
+        public boolean canReview() { return !mine && eligibility.review() && request.state().equals("Pending"); }
+        public boolean canWithdraw() { return mine && eligibility.withdrawOwn() && Action.WITHDRAW.accepts(request.state()); }
     }
     record QueueEntry(UUID id, String label, String requester, Instant submittedAt) {}
-    record QueuePage(List<QueueEntry> entries, boolean hasNext) {}
+    record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Reference(String org, String env, String requester, String state) {}
 
@@ -55,6 +58,15 @@ class AccessRequests {
         }
     }
     static final class Missing extends RuntimeException {}
+    static final class EligibilityDenied extends RuntimeException {}
+
+    private Eligibility eligibility(SottoIdentity actor, String org, UUID attempt) {
+        return connections.cloudPolicyEnabled() ? connections.eligibility(org, actor, attempt) : SELF_HOSTED;
+    }
+
+    private static void requireEligibility(boolean allowed) {
+        if (!allowed) throw new EligibilityDenied();
+    }
 
     Page inspect(SottoIdentity actor, String org, String env) {
         return intake(actor, org, env, false, null);
@@ -70,6 +82,8 @@ class AccessRequests {
         var facts = check.facts().orElseThrow(Missing::new);
         var target = new Target(actor.issuer(), org, env, actor.userId());
         if (!facts.member()) throw new AccessDeniedException("Current membership required");
+        var policy = eligibility(actor, org, check.activeAttempt());
+        requireEligibility(policy.readHistory() && (!submit || policy.submit()));
         URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + org + "/");
 
         // Finish the network checks before locking either the publication or the connection.
@@ -93,7 +107,7 @@ class AccessRequests {
                 }
             }
             return new Page(label, open, facts.grantPresent(), facts.reviewerAvailable(),
-                    organisation.resolve("environments/" + env), organisation.resolve("members"), problem);
+                    organisation.resolve("environments/" + env), organisation.resolve("members"), problem, policy.submit());
         });
     }
 
@@ -150,6 +164,8 @@ class AccessRequests {
         boolean mine = ref.requester().equals(actor.userId());
         if (!mine && !member.scope().role().isAdminOrOwner()) throw new Missing();
         if (mine != (action == Action.WITHDRAW)) throw new AccessDeniedException("Action unavailable to this person");
+        var policy = eligibility(actor, ref.org(), member.activeAttempt());
+        requireEligibility(action == Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
 
         transaction.executeWithoutResult(tx -> {
             // Reconnects invalidate the role check. Competing decisions must see the winning request state.
@@ -171,6 +187,8 @@ class AccessRequests {
     QueuePage queue(SottoIdentity actor, String org, int page) {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Reviewer role required");
+        var policy = eligibility(actor, org, member.activeAttempt());
+        requireEligibility(policy.readHistory());
         final int pageSize = 12;
         var rows = db.query("""
                 SELECT r.id, r.label, r.requester_id, submission.recorded_at FROM access_requests r
@@ -180,7 +198,7 @@ class AccessRequests {
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
                 """, (rs, i) -> new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()),
                 member.issuer(), member.org(), member.activeAttempt(), actor.userId(), pageSize + 1, (page - 1L) * pageSize);
-        return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize);
+        return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
     }
 
     private Viewer viewer(SottoIdentity actor, Reference ref, boolean mine) {
@@ -205,6 +223,8 @@ class AccessRequests {
         var ref = reference(actor, id);
         boolean mine = ref.requester().equals(actor.userId());
         Viewer viewer = viewer(actor, ref, mine);
+        var policy = eligibility(actor, ref.org(), viewer.activeAttempt());
+        requireEligibility(policy.readHistory());
         URI organisation = URI.create(actor.issuer()).resolve("/app/orgs/" + ref.org() + "/");
         return transaction.execute(tx -> {
             Request request = db.query("""
@@ -218,7 +238,7 @@ class AccessRequests {
             var history = db.query("SELECT state, actor_id, recorded_at, closure_reason FROM request_history WHERE request_id = ? ORDER BY id",
                     (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getString(4)), id);
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
-                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"));
+                    organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy);
         });
     }
 }

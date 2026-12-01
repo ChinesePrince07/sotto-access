@@ -50,10 +50,14 @@ final class ConnectedFixture {
     }
 
     static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys, String database) throws Exception {
+        return start(pg, keys, database, false);
+    }
+
+    static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys, String database, boolean cloud) throws Exception {
         var settings = ProtocolFixture.JSON.readTree(Path.of(System.getProperty("sotto.protocol.connection")).toFile());
         Path deployment = Path.of(settings.required("deployment_key_path").asString());
         return new SpringApplicationBuilder(SottoAccessApplication.class).run(
-                "--access.connections.enabled=true", "--access.connections.key-file=" + keys,
+                "--access.cloud.policy.enabled=" + cloud, "--access.connections.enabled=true", "--access.connections.key-file=" + keys,
                 "--access.sotto.enabled=true", "--access.sotto.issuer=" + FIXTURE.issuer(),
                 "--access.sotto.callback=" + FIXTURE.callback(), "--access.sotto.client-id=" + FIXTURE.clientId(),
                 "--access.sotto.private-key=" + deployment, "--access.sotto.public-key=" + deployment.resolveSibling("deployment.pub.pem"),

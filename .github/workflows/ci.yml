@@ -30,3 +30,36 @@ jobs:
           scripts/check-release-image
       - name: Compile the protocol gate
         run: ./mvnw --batch-mode --no-transfer-progress -Pprotocol-gate test-compile
+
+  cloud-protocol:
+    name: Cloud protocol gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: stable
+      - name: Run the paired Cloud scenario
+        env:
+          GOTOOLCHAIN: auto
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          set -euo pipefail
+          fixture="$RUNNER_TEMP/sotto"
+          revision=$(cat contracts/sotto/cloud/revision)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git init "$fixture"
+          git -C "$fixture" fetch --no-tags --depth=1 https://github.com/getsotto/sotto.git "$revision"
+          git -C "$fixture" checkout --detach FETCH_HEAD
+          caddy="$RUNNER_TEMP/sotto-fixture-caddy"
+          go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 \
+            --with github.com/mholt/caddy-ratelimit@v0.1.0 --output "$caddy"
+          scripts/run-protocol-gate --cloud "$fixture" "$caddy"

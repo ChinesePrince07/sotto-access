@@ -96,6 +96,44 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void cloudChangesApplyBeforeReadingHistoryOrRecordingAnotherAction() throws Exception {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        var paid = new ConnectionApi.Eligibility(true, true, true, true);
+        var export = new ConnectionApi.Eligibility(false, false, true, true);
+        var expired = new ConnectionApi.Eligibility(false, false, false, false);
+        when(connections.cloudPolicyEnabled()).thenReturn(true);
+        when(connections.eligibility(org, actor, attempt)).thenReturn(paid);
+        when(connections.eligibility(org, reviewer, attempt)).thenReturn(paid);
+        UUID id = requests.submit(actor, org, "env", "private reason").open().id();
+        assertThat(requests.detail(reviewer, id).canReview()).isTrue();
+        requests.act(reviewer, id, APPROVE);
+
+        when(connections.eligibility(org, actor, attempt)).thenReturn(export);
+        when(connections.eligibility(org, reviewer, attempt)).thenReturn(export);
+        assertThat(requests.inspect(actor, org, "env").canSubmit()).isFalse();
+        assertThatThrownBy(() -> requests.submit(actor, org, "env", "retry"))
+                .isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThat(requests.detail(actor, id).canWithdraw()).isTrue();
+        assertThat(requests.queue(reviewer, org, 1).reviewAllowed()).isFalse();
+        assertThatThrownBy(() -> requests.act(reviewer, id, DECLINE))
+                .isInstanceOf(AccessRequests.EligibilityDenied.class);
+        requests.act(actor, id, WITHDRAW);
+        assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state)
+                .containsExactly("Pending", "Approved", "Withdrawn");
+
+        when(connections.eligibility(org, actor, attempt)).thenReturn(expired);
+        assertThatThrownBy(() -> requests.inspect(actor, org, "env")).isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThatThrownBy(() -> requests.detail(actor, id)).isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW)).isInstanceOf(AccessRequests.EligibilityDenied.class);
+        when(connections.eligibility(org, reviewer, attempt)).thenThrow(new OrganisationConnections.MetadataUnavailable());
+        assertThatThrownBy(() -> requests.detail(reviewer, id)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThatThrownBy(() -> requests.queue(reviewer, org, 1)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThat(db.queryForObject("SELECT count(*) FROM request_history WHERE request_id = ?", Integer.class, id)).isEqualTo(3);
+    }
+
+    @Test
     void concurrentSubmissionsCommitOneRequestAndOneImmutableTransition() throws Exception {
         AccessRequests.Open open;
         try (var workers = Executors.newFixedThreadPool(2); Connection blocker = source.getConnection()) {

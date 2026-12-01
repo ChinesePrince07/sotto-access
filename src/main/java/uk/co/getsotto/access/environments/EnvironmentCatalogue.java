@@ -29,7 +29,7 @@ public class EnvironmentCatalogue {
     }
 
     public record Environment(String id, String label) {}
-    public record Page(List<Environment> entries, boolean canPublish, boolean hasNext) {}
+    public record Page(List<Environment> entries, boolean canPublish, boolean hasNext, boolean reviewer) {}
     static final class Missing extends RuntimeException {}
     static final class AlreadyPublished extends RuntimeException {}
     static final class InvalidInput extends RuntimeException {
@@ -52,11 +52,13 @@ public class EnvironmentCatalogue {
         // Ownership checks can outlive a purge or rotation. Recheck the same connection after the final response.
         return transaction.execute(tx -> {
             connections.lockActive(member);
-            return new Page(List.copyOf(visible), member.scope().role().isAdminOrOwner(), rows.size() > PAGE_SIZE);
+            boolean reviewer = member.scope().role().isAdminOrOwner();
+            return new Page(List.copyOf(visible), !connections.cloudPolicyEnabled() && reviewer, rows.size() > PAGE_SIZE, reviewer);
         });
     }
 
     void publish(SottoIdentity actor, String org, String environment, String suppliedLabel) throws Failure {
+        if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
         if (!ConnectionApi.identifier(environment)) throw new InvalidInput("Enter a valid Sotto environment ID.");

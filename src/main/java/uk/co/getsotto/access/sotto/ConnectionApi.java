@@ -60,6 +60,15 @@ public class ConnectionApi {
 
     public record Readiness(boolean member, boolean grantPresent, boolean reviewerAvailable) {}
 
+    public record Eligibility(boolean submit, boolean review, boolean readHistory, boolean withdrawOwn) {}
+
+    public Eligibility eligibility(String org, String token, String user) throws SottoClient.Failure {
+        if (!identifier(user)) throw new IllegalArgumentException("Invalid user identifier");
+        var credential = new SottoClient.OrganisationCredential(org, token);
+        var data = client.scopedGet(credential, "members/" + user + "/eligibility", JsonNode.class);
+        return new Eligibility(fact(data, "submit"), fact(data, "review"), fact(data, "read_history"), fact(data, "withdraw_own"));
+    }
+
     public enum GrantStatus { GRANTED, ABSENT, REQUESTER_LEFT }
 
     public GrantStatus grantStatus(String org, String token, String environment, String user) throws SottoClient.Failure {

@@ -4,15 +4,17 @@ set -euo pipefail
 sotto_revision=eb9a874ed16f046f1ac31e74bd1af9e5003a3f5a
 postgres_image=postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
 access_checkout=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+contract="$access_checkout/contracts/sotto"
 fixture_args=(--postgres-image "$postgres_image")
 maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
-if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore || ${1:-} == --release ]]; then
+if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore || ${1:-} == --release || ${1:-} == --cloud ]]; then
     mode=$1
     shift
-    sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
+    if [[ $mode == --cloud ]]; then contract="$contract/cloud"; fi
+    sotto_revision=$(cat "$contract/revision")
     features=e2e-mock-oauth
     fixture_args+=(--production-issuer)
     callback_scheme=https
@@ -21,6 +23,7 @@ if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogu
     if [[ $mode == --catalogue ]]; then test_class=EnvironmentCatalogueIT; fi
     if [[ $mode == --purge ]]; then test_class=OrganisationPurgeIT; fi
     if [[ $mode == --restore ]]; then test_class=OrganisationRestoreIT; fi
+    if [[ $mode == --cloud ]]; then test_class=CloudEligibilityIT; fi
     if [[ $mode == --release ]]; then
         test_class=PackagedReleaseIT
         maven_args+=("-Dsotto.release.image=${ACCESS_IMAGE:?set the staged Access image}"
@@ -29,7 +32,7 @@ if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogu
     maven_args+=("-Dit.test=$test_class")
 fi
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -53,7 +56,7 @@ if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
 fi
 
 if [[ "$callback_scheme" == https ]]; then
-    cmp "$access_checkout/contracts/sotto/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
+    cmp "$contract/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
 fi
 
 target_dir=${CARGO_TARGET_DIR:-"$sotto_checkout/target"}
@@ -116,7 +119,12 @@ if [[ "$test_class" == PackagedReleaseIT ]]; then
 fi
 
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT || "$test_class" == OrganisationPurgeIT || "$test_class" == OrganisationRestoreIT || "$test_class" == PackagedReleaseIT ]]; then
+if [[ "$test_class" == CloudEligibilityIT ]]; then
+    server="$scratch_dir/connection-server"
+    cp scripts/run-cloud-issuer-fixture "$server"
+    ln -s "$target_dir/debug/sotto-server" "$scratch_dir/sotto-server"
+    maven_args+=("-Dsotto.protocol.cloud-fixture=$scratch_dir")
+elif [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT || "$test_class" == OrganisationPurgeIT || "$test_class" == OrganisationRestoreIT || "$test_class" == PackagedReleaseIT ]]; then
     # The pinned fixture exposes its owner lifecycle switch only in standalone check mode.
     # Supply its normal production setup registration when it launches our test server.
     server="$scratch_dir/connection-server"

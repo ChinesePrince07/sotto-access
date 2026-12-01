@@ -28,8 +28,9 @@ class ConnectionConfiguration {
 
     @Bean
     OrganisationConnections organisationConnections(SottoRegistration config, JdbcTemplate db, TransactionTemplate tx,
-            ConnectionApi api, @Value("${access.connections.key-file}") Path keyFile) throws IOException {
-        return new OrganisationConnections(config.issuer().toString(), db, tx, new CredentialKeys(keyFile), api);
+            ConnectionApi api, @Value("${access.connections.key-file}") Path keyFile,
+            @Value("${access.cloud.policy.enabled:false}") boolean cloudPolicyEnabled) throws IOException {
+        return new OrganisationConnections(config.issuer().toString(), db, tx, new CredentialKeys(keyFile), api, cloudPolicyEnabled);
     }
 
     @Bean
