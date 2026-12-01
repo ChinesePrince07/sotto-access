@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+cd "$root"
+: "${ACCESS_IMAGE:?set ACCESS_IMAGE to the local image under test}"
+scratch=$(mktemp -d)
+ACCESS_EDGE_NETWORK="access-smoke-$(openssl rand -hex 6)"
+export ACCESS_EDGE_NETWORK
+export ACCESS_KEY_DIRECTORY="$scratch/keys" ACCESS_HOST=access.example.test
+export SOTTO_ORIGIN=https://sotto.example.test ACCESS_CLIENT_ID=smoke
+ACCESS_DB_PASSWORD=$(openssl rand -hex 24)
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+export ACCESS_DB_PASSWORD POSTGRES_PASSWORD
+mkdir "$ACCESS_KEY_DIRECTORY"
+cat > "$scratch/override.yaml" <<'YAML'
+services:
+  access:
+    environment:
+      ACCESS_SOTTO_ENABLED: "false"
+      ACCESS_CONNECTIONS_ENABLED: "false"
+    ports:
+      - "127.0.0.1::8080"
+YAML
+compose=(docker compose --project-name "$ACCESS_EDGE_NETWORK" -f deploy/compose.yaml -f "$scratch/override.yaml")
+cleanup() {
+    "${compose[@]}" down --volumes >/dev/null
+    docker network rm "$ACCESS_EDGE_NETWORK" >/dev/null
+    rm -rf -- "$scratch"
+}
+docker network create "$ACCESS_EDGE_NETWORK" >/dev/null
+trap cleanup EXIT
+"${compose[@]}" up -d
+port=$("${compose[@]}" port access 8080)
+if ! curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 1 \
+    --max-time 3 --retry-max-time 60 "http://$port/actuator/health"; then
+    "${compose[@]}" logs access >&2
+    exit 1
+fi
+curl -fsS "http://$port/" > "$scratch/home.html"
+grep -Fq '<h1>Sotto Access</h1>' "$scratch/home.html"
+curl -fsS "http://$port/css/access.css" >/dev/null
+test "$("${compose[@]}" exec -T access id -u)" = 10001
+"${compose[@]}" cp access:/opt/sotto-access/app.jar "$scratch/app.jar"
+archives=(target/sotto-access-*.jar)
+test "${#archives[@]}" -eq 1
+cmp "${archives[0]}" "$scratch/app.jar"
+jar tf "$scratch/app.jar" > "$scratch/contents"
+if grep -Eq '(^|/)(protocolgate/|testcontainers[^/]*\.jar|[^/]*\.(pem|p12|key)$)' "$scratch/contents"; then
+    echo 'Found test material or a key file in the release jar' >&2
+    exit 1
+fi

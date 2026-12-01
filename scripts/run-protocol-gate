@@ -9,7 +9,7 @@ maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
-if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore ]]; then
+if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore || ${1:-} == --release ]]; then
     mode=$1
     shift
     sotto_revision=$(cat "$access_checkout/contracts/sotto/revision")
@@ -21,10 +21,15 @@ if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogu
     if [[ $mode == --catalogue ]]; then test_class=EnvironmentCatalogueIT; fi
     if [[ $mode == --purge ]]; then test_class=OrganisationPurgeIT; fi
     if [[ $mode == --restore ]]; then test_class=OrganisationRestoreIT; fi
+    if [[ $mode == --release ]]; then
+        test_class=PackagedReleaseIT
+        maven_args+=("-Dsotto.release.image=${ACCESS_IMAGE:?set the staged Access image}"
+                     "-Dsotto.release.previous=${ACCESS_PREVIOUS_IMAGE:?set the previous Access image}")
+    fi
     maven_args+=("-Dit.test=$test_class")
 fi
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -104,8 +109,14 @@ if [[ "$callback_scheme" == https ]]; then
     maven_args+=("-Dsotto.protocol.callback-store=$access_store")
 fi
 
+if [[ "$test_class" == PackagedReleaseIT ]]; then
+    openssl pkcs12 -in "$access_store" -passin pass:changeit -nodes -nocerts -out "$scratch_dir/access.key"
+    openssl x509 -inform der -in "$scratch_dir/access.cer" -out "$scratch_dir/access.crt"
+    maven_args+=("-Dsotto.release.edge-keys=$scratch_dir")
+fi
+
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT || "$test_class" == OrganisationPurgeIT || "$test_class" == OrganisationRestoreIT ]]; then
+if [[ "$test_class" == OrganisationConnectionsIT || "$test_class" == EnvironmentCatalogueIT || "$test_class" == OrganisationPurgeIT || "$test_class" == OrganisationRestoreIT || "$test_class" == PackagedReleaseIT ]]; then
     # The pinned fixture exposes its owner lifecycle switch only in standalone check mode.
     # Supply its normal production setup registration when it launches our test server.
     server="$scratch_dir/connection-server"

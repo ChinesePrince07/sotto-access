@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+repo=getsotto/sotto
+tag=v0.12.0
+revision=$(cat "$root/contracts/sotto/revision")
+asset=sotto-access-v1.openapi.yaml
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+# Resolve the tag itself, including an annotated tag, before trusting a similarly named release.
+object=$(gh api "repos/$repo/git/ref/tags/$tag" --jq '.object | [.type,.sha] | @tsv')
+while [[ ${object%%$'\t'*} == tag ]]; do
+    object=$(gh api "repos/$repo/git/tags/${object#*$'\t'}" --jq '.object | [.type,.sha] | @tsv')
+done
+if [[ "$object" != "commit"$'\t'"$revision" ]]; then
+    echo "Sotto $tag must resolve to the qualified source $revision" >&2
+    exit 1
+fi
+published=$(gh release view "$tag" --repo "$repo" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease) | not')
+if [[ "$published" != true ]]; then
+    echo "Sotto $tag must be a published stable release" >&2
+    exit 1
+fi
+gh release download "$tag" --repo "$repo" --dir "$scratch" --pattern "$asset" --pattern "$asset.sigstore.json"
+cosign verify-blob --bundle "$scratch/$asset.sigstore.json" \
+    --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$tag" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$scratch/$asset"
+cmp "$scratch/$asset" "$root/contracts/sotto/v1.openapi.yaml"
+
+for component in sotto-server sotto-web; do
+    ref="ghcr.io/getsotto/$component:$tag"
+    manifest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}')
+    digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$manifest")
+    docker buildx imagetools inspect "${ref%:*}@$digest" --raw | jq -e \
+        '[.manifests[].platform | select(.os=="linux") | .architecture] | contains(["amd64","arm64"])' >/dev/null
+    printf '%s@%s\n' "${ref%:*}" "$digest"
+done

@@ -1,0 +1,60 @@
+name: sotto-access
+services:
+  postgres:
+    image: postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set the database administrator password}
+      ACCESS_DB_PASSWORD: ${ACCESS_DB_PASSWORD:?set the Access role password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../scripts/provision-access.sql:/docker-entrypoint-initdb.d/10-access.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "sotto_access", "-d", "sotto_access"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    networks: [database]
+
+  access:
+    image: ${ACCESS_IMAGE:?set the qualified Access image reference}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${ACCESS_DATABASE:-sotto_access}
+      SPRING_DATASOURCE_USERNAME: sotto_access
+      SPRING_DATASOURCE_PASSWORD: ${ACCESS_DB_PASSWORD:?set the Access role password}
+      ACCESS_SOTTO_ENABLED: "true"
+      ACCESS_CONNECTIONS_ENABLED: "true"
+      ACCESS_SOTTO_ISSUER: ${SOTTO_ORIGIN:?set the Sotto HTTPS origin}/integrations/access/oidc
+      ACCESS_SOTTO_CALLBACK: https://${ACCESS_HOST:?set the Access hostname}/login/oauth2/code/sotto
+      ACCESS_SOTTO_CLIENTID: ${ACCESS_CLIENT_ID:?set the registered deployment client ID}
+      ACCESS_SOTTO_PRIVATEKEY: /run/access-keys/deployment.pem
+      ACCESS_SOTTO_PUBLICKEY: /run/access-keys/deployment.pub.pem
+      ACCESS_CONNECTIONS_KEYFILE: /run/access-keys/credentials.properties
+      ACCESS_HISTORY_RETENTION: ${ACCESS_HISTORY_RETENTION:-90d}
+      SERVER_FORWARDHEADERSSTRATEGY: framework
+    volumes:
+      - type: bind
+        source: ${ACCESS_KEY_DIRECTORY:?set the absolute path to the Access keys}
+        target: /run/access-keys
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [database, edge]
+
+volumes:
+  pgdata:
+
+networks:
+  database:
+    internal: true
+  edge:
+    external: true
+    name: ${ACCESS_EDGE_NETWORK:-sotto-access-edge}

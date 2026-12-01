@@ -2,7 +2,7 @@
 
 An open-source companion service for requesting and reviewing access to [Sotto](https://github.com/getsotto/sotto) environments. Sotto Access records requests and their history. Sotto owns identity, organisation membership, and environment grants.
 
-The project is in early development. Spring Boot 4.2.0 serves a Thymeleaf browser shell and a health endpoint. Flyway migrates the Access schema on startup.
+For a self hosted installation, run the packaged service behind the Sotto HTTPS edge with a dedicated PostgreSQL database. The installation guide lists the candidate versions and release verification requirements. [Install and upgrade Sotto Access](docs/self-hosting.md)
 
 ## Run locally
 
@@ -25,7 +25,7 @@ curl --fail http://localhost:8080/actuator/health
 
 The Compose service uses development credentials and keeps its database in a named volume. Use `docker compose stop postgres` to stop it and retain the data.
 
-The build produces an executable Spring Boot JAR. Run it with `java -jar target/sotto-access-0.1.0-SNAPSHOT.jar` and the same datasource variables.
+The build produces an executable Spring Boot JAR. Run it with `java -jar target/sotto-access-0.1.0.jar` and the same datasource variables.
 
 See [the contribution guide](CONTRIBUTING.md) for test conventions and [database setup](docs/database.md) for a separate Access role and database on an existing PostgreSQL server.
 
@@ -39,7 +39,7 @@ Give Access its own HTTPS host. In Sotto, register that host's exact
 `/login/oauth2/code/sotto` callback, the client ID and the public half of a
 P-256 deployment key. Mount the PKCS#8 private PEM and matching public PEM
 read-only in Access. Sotto keeps its separate issuer signing key.
-[Configure the Sotto issuer](https://github.com/getsotto/sotto/blob/1cce26194223f004f3fec5441ef3bf1669cee1eb/deploy/ACCESS-ISSUER.md)
+[Configure the Sotto issuer](https://github.com/getsotto/sotto/blob/50a45a74c138933aaa862f5265ac21b8b4e1efeb/deploy/ACCESS-ISSUER.md)
 
 ```sh
 export ACCESS_SOTTO_ENABLED=true
