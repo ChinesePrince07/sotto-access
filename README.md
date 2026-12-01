@@ -233,7 +233,7 @@ require collaboration eligibility. When a policy check is unavailable, Access
 returns a retry message without showing request data.
 
 The pilot uses existing connections and publications. Cloud publication changes
-are disabled until the pilot defines their authorisation rules. [Cloud protocol gate](docs/protocol-gate.md#cloud-request-policy)
+are disabled until the pilot defines their authorisation rules. [Cloud protocol gate](docs/protocol-gate.md#cloud-request-policy) · [Managed pilot operations](docs/cloud-pilot-operations.md)
 
 ## Licence
 

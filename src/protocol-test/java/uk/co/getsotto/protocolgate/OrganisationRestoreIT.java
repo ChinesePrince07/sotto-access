@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -58,9 +59,14 @@ class OrganisationRestoreIT {
             var db = database(pg, "recovered");
             assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE restore_check_at IS NOT NULL", Integer.class))
                     .isEqualTo(3);
+            pg.copyFileToContainer(MountableFile.forHostPath("scripts/cloud-pilot-status.sql"), "/tmp/cloud-pilot-status.sql");
+            String status = run(pg, "psql", "-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-U", "sotto_access",
+                    "-d", "recovered", "-f", "/tmp/cloud-pilot-status.sql");
+            assertThat(status).contains("guarded_organisations,due_restore_checks,confirmed_purges_remaining,due_lifecycle_checks\n3,3,0,0")
+                    .doesNotContain(removed, survivor, unknown, "Payroll", "recent", "expired");
             // Hold the survivor behind its durable deadline while the first process handles the other two.
             db.update("UPDATE organisation_connections SET restore_check_at = 'infinity' WHERE org_id = ?", survivor);
-            try (var app = start(pg, keys, "recovered")) {
+            try (var app = startRecovery(pg, keys)) {
                 var connections = app.getBean(OrganisationConnections.class);
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "organisation_connections", removed) == 0
                         && awaitingRetry(db, unknown));
@@ -78,7 +84,7 @@ class OrganisationRestoreIT {
             }
 
             db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE org_id = ?", survivor);
-            try (var app = start(pg, keys, "recovered")) {
+            try (var app = startRecovery(pg, keys)) {
                 var connections = app.getBean(OrganisationConnections.class);
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "available_organisation_connections", survivor) == 1);
                 assertThat(count(db, "access_requests", survivor)).isOne();
@@ -95,7 +101,7 @@ class OrganisationRestoreIT {
                 assertThat(app.getBean(OrganisationConnections.class).resume(pending)).isEqualTo(ACTIVE);
             }
             db.update("UPDATE organisation_connections SET restore_check_at = now() WHERE org_id = ?", unknown);
-            try (var app = start(pg, keys, "recovered")) {
+            try (var app = startRecovery(pg, keys)) {
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "available_organisation_connections", unknown) == 1);
                 var connections = app.getBean(OrganisationConnections.class);
                 assertThat(connections.resume(pending)).isEqualTo(ACTIVE);
@@ -103,10 +109,14 @@ class OrganisationRestoreIT {
                 assertThat(count(db, "access_requests", unknown)).isOne();
             }
             Path wrongKeys = keyring(Files.createDirectory(directory.resolve("other")));
-            try (var app = start(pg, wrongKeys, "recovered")) {
+            try (var app = startRecovery(pg, wrongKeys)) {
                 assertThat(app.getBean(OrganisationConnections.class).forMember(survivor, owner.identity())).isEqualTo(UNAVAILABLE);
             }
         }
+    }
+
+    private static ConfigurableApplicationContext startRecovery(PostgreSQLContainer pg, Path keys) throws Exception {
+        return start(pg, keys, "recovered", Boolean.getBoolean("sotto.protocol.cloud-restore"));
     }
 
     private static boolean awaitingRetry(JdbcTemplate db, String org) {
@@ -118,9 +128,10 @@ class OrganisationRestoreIT {
                 pg.getMappedPort(5432) + "/" + name + "?currentSchema=access", "sotto_access", "fixture"));
     }
 
-    private static void run(PostgreSQLContainer pg, String... command) throws Exception {
+    private static String run(PostgreSQLContainer pg, String... command) throws Exception {
         var result = pg.execInContainer(command);
         assertThat(result.getExitCode()).as("%s: %s", command[0], result.getStderr()).isZero();
+        return result.getStdout();
     }
 
     private static int count(JdbcTemplate db, String table, String org) {
@@ -137,7 +148,7 @@ class OrganisationRestoreIT {
                     FROM generate_series(0, ?) n RETURNING id, reason
                 )
                 INSERT INTO request_history (request_id, state, actor_id, recorded_at)
-                SELECT id, 'Declined', 'owner', CASE WHEN reason = 'expired' THEN now() - interval '91 days' ELSE now() END FROM seeded
+                SELECT id, 'Declined', 'owner', CASE WHEN reason = 'expired' THEN now() - interval '91 days' ELSE now() - interval '89 days' END FROM seeded
                 """, issuer, org, expired);
     }
 }

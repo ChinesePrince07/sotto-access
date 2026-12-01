@@ -157,6 +157,8 @@ The rehearsal takes a custom format PostgreSQL dump containing three organisatio
 
 After a restart the survivor loses all 257 expired requests and keeps its recent reason. Sotto rejects the credential rotated since the dump. An owner rotation restores member access. The third organisation keeps its expired history and its staged attempt until Sotto can confirm its first connection. A later check releases it and applies expiry. Starting the recovered service with a different keyring also denies access to a surviving connection.
 
+`--cloud-restore` runs the rehearsal using the Cloud contract revision with the recovered Access process in Cloud mode. It checks aggregate recovery counts and verifies the 90 day window around the boundary using 89 and 91 day old history. The upstream fixture keeps its isolated issuer in self hosted mode for this lifecycle rehearsal. The paired `--cloud` gate exercises live Cloud eligibility separately. [Managed pilot operations](cloud-pilot-operations.md)
+
 ## Qualify the packaged pair
 
 Build the candidate Access image as in the [installation guide](self-hosting.md#choose-a-compatible-pair). With that exact Maven build still in `target`, check the shipped Compose definition, JAR and runtime user.
