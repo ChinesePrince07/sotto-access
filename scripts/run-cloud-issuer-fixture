@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restart the disposable protocol issuer in Cloud mode on request from the test."""
+"""Restart the disposable protocol issuer when the test changes Cloud admission."""
 import os
 from pathlib import Path
 import signal
@@ -23,16 +23,23 @@ def run():
         "/login/oauth2/code/sotto") + "/access/setup"
     cloud_requested = directory / "cloud-requested"
     cloud_requested.unlink(missing_ok=True)
-    cloud = False
+    admission = None
     while True:
-        if cloud:
-            env.update(SOTTO_DEPLOYMENT_MODE="cloud", SOTTO_CLOUD_ACCESS_PILOT="1")
+        if admission is not None:
+            env.update(SOTTO_DEPLOYMENT_MODE="cloud", SOTTO_CLOUD_ACCESS_PILOT="1",
+                       SOTTO_CLOUD_ACCESS_PILOT_ORGS=admission)
         server = subprocess.Popen([str(directory / "sotto-server")], env=env)
         try:
-            while not cloud_requested.exists() or cloud:
+            while True:
                 status = server.poll()
                 if status is not None:
                     return status
+                try:
+                    requested = cloud_requested.read_text().strip()
+                except FileNotFoundError:
+                    requested = None
+                if requested != admission:
+                    break
                 time.sleep(0.1)
         finally:
             if server.poll() is None:
@@ -42,7 +49,7 @@ def run():
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait()
-        cloud = True
+        admission = requested
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ package uk.co.getsotto.protocolgate;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.List;
 
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
+import uk.co.getsotto.access.sotto.ConnectionApi;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -58,12 +60,18 @@ class CloudEligibilityIT {
             for (Owner person : List.of(owner, reviewer, member, outsider)) {
                 seedCoverage(upstream, person.identity().userId());
             }
-            Files.createFile(fixture.resolve("cloud-requested"));
+            setPilotOrganisations(fixture, org + "," + otherOrg);
             await().ignoreExceptions().atMost(Duration.ofSeconds(45)).until(() -> {
                 var result = request(api, SOTTO.resolve("/server/info"), null);
                 return result.statusCode() == 200
                         && ProtocolFixture.JSON.readTree(result.body()).path("deployment_mode").asString("").equals("cloud");
             });
+
+            URI entry = SOTTO.resolve(API + org + "/entry");
+            var launched = request(api, entry, member.cookie());
+            assertThat(launched.statusCode()).isEqualTo(200);
+            assertThat(ProtocolFixture.JSON.readTree(launched.body()).required("launch_url").asString())
+                    .isEqualTo(SETUP.resolve("/orgs/" + org + "/connection").toString());
 
             try (var app = start(pg, keys, "sotto_access", true);
                     var memberWeb = browser(); var reviewerWeb = browser(); var outsiderWeb = browser()) {
@@ -111,8 +119,24 @@ class CloudEligibilityIT {
                 assertThat(unavailable.body()).doesNotContain("private handover", "Payments");
                 assertThat(request(reviewerWeb, queue, null).statusCode()).isEqualTo(503);
                 assertThat(action(reviewerWeb, pending, reviewerToken, "approve").statusCode()).isEqualTo(503);
+
+                setPilotOrganisations(fixture, "");
+                var lifecycle = app.getBean(ConnectionApi.class);
+                await().ignoreExceptions().atMost(Duration.ofSeconds(45)).until(() -> {
+                    if (request(api, entry, member.cookie()).statusCode() != 404) return false;
+                    var paused = request(memberWeb, approved, null);
+                    return paused.statusCode() == 503 && lifecycle.lifecycle(org) == ConnectionApi.Lifecycle.CONNECTED
+                            && !paused.body().contains("private handover") && !paused.body().contains("Payments");
+                });
+                call(api, SOTTO.resolve(API + org + "/connection"), "DELETE", owner.cookie(), null, 204);
+                assertThat(lifecycle.lifecycle(org)).isEqualTo(ConnectionApi.Lifecycle.DISCONNECTED);
             }
         }
+    }
+
+    private static void setPilotOrganisations(Path fixture, String organisations) throws Exception {
+        Path update = Files.writeString(fixture.resolve("next-admission"), organisations);
+        Files.move(update, fixture.resolve("cloud-requested"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
     private static void seedCoverage(JdbcTemplate db, String user) {
