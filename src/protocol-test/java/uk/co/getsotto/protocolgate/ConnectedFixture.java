@@ -1,5 +1,7 @@
 package uk.co.getsotto.protocolgate;
 
+import java.net.CookieManager;
+import java.net.CookiePolicy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -101,5 +103,68 @@ final class ConnectedFixture {
         var response = browser.send(req, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as("%s %s", method, uri.getPath()).isEqualTo(status);
         return response;
+    }
+
+    static URI requestAccess(HttpClient web, URI page, String token) throws Exception {
+        var response = submit(web, SETUP.resolve(page.getPath() + "/requests"), token, "");
+        assertThat(response.statusCode()).isEqualTo(303);
+        return SETUP.resolve(location(response));
+    }
+
+    static void addMember(HttpClient api, Owner owner, URI members, Owner person) throws Exception {
+        call(api, members, "POST", owner.cookie(), "{\"role\":\"member\",\"user_id\":\"" + person.identity().userId() + "\"}", 201);
+    }
+
+    static HttpResponse<String> action(HttpClient browser, URI detail, String csrf, String choice) throws Exception {
+        return postForm(browser, detail.resolve(detail.getPath() + "/actions"), "action=" + encode(choice) + "&_csrf=" + encode(csrf));
+    }
+
+    static HttpResponse<String> submit(HttpClient browser, URI uri, String token, String reason) throws Exception {
+        return postForm(browser, uri, "requester_id=someone-else&reason=" + encode(reason) + "&_csrf=" + encode(token));
+    }
+
+    static String createEnvironment(HttpClient api, Owner owner, String org) throws Exception {
+        String project = UUID.randomUUID().toString();
+        String env = UUID.randomUUID().toString();
+        call(api, SOTTO.resolve("/projects"), "POST", owner.cookie(),
+                "{\"id\":\"" + project + "\",\"org_id\":\"" + org + "\",\"enc_name\":\"AQID\"}", 201);
+        call(api, SOTTO.resolve("/projects/" + project + "/environments"), "POST", owner.cookie(),
+                "{\"id\":\"" + env + "\",\"enc_name\":\"AQID\",\"enc_vault_key\":\"AQID\"}", 201);
+        return env;
+    }
+
+    static HttpClient browser() {
+        return FIXTURE.httpClient(new CookieManager(null, (origin, cookie) -> {
+            cookie.setVersion(0);
+            return CookiePolicy.ACCEPT_ORIGINAL_SERVER.shouldAccept(origin, cookie);
+        }));
+    }
+
+    static HttpResponse<String> signInAt(HttpClient browser, Owner owner, URI target) throws Exception {
+        var entry = request(browser, target, null);
+        var start = request(browser, target.resolve(location(entry)), null);
+        var authorised = request(browser, location(start), owner.cookie());
+        var callback = request(browser, location(authorised), null);
+        assertThat(target.resolve(location(callback))).isEqualTo(target);
+        var page = request(browser, target, null);
+        assertThat(page.statusCode()).isEqualTo(200);
+        return page;
+    }
+
+    static String csrf(String html) {
+        var match = CSRF.matcher(html);
+        assertThat(match.find()).isTrue();
+        return match.group(1);
+    }
+
+    static HttpResponse<String> publish(HttpClient browser, URI catalogue, String csrf, String env, String label)
+            throws Exception {
+        return postForm(browser, catalogue, "environment=" + encode(env) + "&label=" + encode(label) + "&_csrf=" + encode(csrf));
+    }
+
+    static HttpResponse<String> postForm(HttpClient browser, URI uri, String fields) throws Exception {
+        var form = HttpRequest.BodyPublishers.ofString(fields);
+        return browser.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/x-www-form-urlencoded").POST(form).build(), HttpResponse.BodyHandlers.ofString());
     }
 }
