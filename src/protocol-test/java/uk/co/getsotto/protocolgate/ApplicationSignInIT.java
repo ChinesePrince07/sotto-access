@@ -32,6 +32,8 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.junit.jupiter.api.AfterAll;
 import uk.co.getsotto.access.SottoAccessApplication;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,16 +42,24 @@ import static uk.co.getsotto.protocolgate.BrowserExchange.*;
 
 @ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(classes = SottoAccessApplication.class, webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
-        properties = {"access.sotto.enabled=true",
-                "spring.autoconfigure.exclude=org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration"})
+        properties = "access.sotto.enabled=true")
 class ApplicationSignInIT {
     private static final ProtocolFixture FIXTURE = ProtocolFixture.load();
     private static final URI ACCESS = FIXTURE.callback().resolve("/");
     private static final String COOKIE = "SOTTO_ACCESS_SESSION";
     private static final String RETURN = "/requests/8809a562-dd90-4691-a888-e6c2475aa997";
 
+    private static final PostgreSQLContainer POSTGRES = ConnectedFixture.postgres();
+
+    @AfterAll
+    static void stopDatabase() { POSTGRES.stop(); }
+
     @DynamicPropertySource
     static void registration(DynamicPropertyRegistry properties) throws Exception {
+        POSTGRES.start();
+        properties.add("spring.datasource.url", () -> "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/sotto_access");
+        properties.add("spring.datasource.username", () -> "sotto_access");
+        properties.add("spring.datasource.password", () -> "fixture");
         var settings = ProtocolFixture.JSON.readTree(Path.of(System.getProperty("sotto.protocol.connection")).toFile());
         Path key = Path.of(settings.required("deployment_key_path").asString());
         properties.add("access.sotto.issuer", () -> FIXTURE.issuer().toString());

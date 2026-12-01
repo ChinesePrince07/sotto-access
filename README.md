@@ -39,7 +39,7 @@ Give Access its own HTTPS host. In Sotto, register that host's exact
 `/login/oauth2/code/sotto` callback, the client ID and the public half of a
 P-256 deployment key. Mount the PKCS#8 private PEM and matching public PEM
 read-only in Access. Sotto keeps its separate issuer signing key.
-[Configure the Sotto issuer](https://github.com/getsotto/sotto/blob/1cce26194223f004f3fec5441ef3bf1669cee1eb/deploy/ACCESS-ISSUER.md)
+[Configure the Sotto issuer](https://github.com/getsotto/sotto/blob/50a45a74c138933aaa862f5265ac21b8b4e1efeb/deploy/ACCESS-ISSUER.md)
 
 ```sh
 export ACCESS_SOTTO_ENABLED=true
