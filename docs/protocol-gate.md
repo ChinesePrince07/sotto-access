@@ -153,9 +153,9 @@ third organisation that never connected.
 scripts/run-protocol-gate --restore /path/to/pinned/sotto /path/to/caddy
 ```
 
-The rehearsal takes a custom format PostgreSQL dump containing three organisations. Sotto then completes a deletion. Access imports the archive into a fresh database using the documented restore script and the restricted schema owner. The first process purges the deleted organisation, defers one that lacks a prior link and stops while the survivor is still guarded.
+The rehearsal takes a custom format PostgreSQL dump containing four organisations. Sotto then completes a deletion and disconnects a second organisation. Access imports the archive into a fresh database using the documented restore script and the restricted schema owner. The first process purges the deleted organisation, removes the disconnected organisation’s archived credential and expired history, defers one that lacks a prior link and stops while the connected survivor is still guarded.
 
-After a restart the survivor loses all 257 expired requests and keeps its recent reason. Sotto rejects the credential rotated since the dump. An owner rotation restores member access. The third organisation keeps its expired history and its staged attempt until Sotto can confirm its first connection. A later check releases it and applies expiry. Starting the recovered service with a different keyring also denies access to a surviving connection.
+After a restart the survivor loses all 257 expired requests and keeps its recent reason. Sotto rejects the credential rotated since the dump. An owner rotation restores member access. The organisation without a prior link keeps its expired history and its staged attempt until Sotto can confirm its first connection. A later check releases it and applies expiry. Starting the recovered service with a different keyring also denies access to a surviving connection.
 
 `--cloud-restore` runs the rehearsal using the Cloud contract revision with the recovered Access process in Cloud mode. It checks aggregate recovery counts and verifies the 90 day window around the boundary using 89 and 91 day old history. The upstream fixture keeps its isolated issuer in self hosted mode for this lifecycle rehearsal. The paired `--cloud` gate exercises live Cloud eligibility separately. [Managed pilot operations](cloud-pilot-operations.md)
 

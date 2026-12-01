@@ -29,12 +29,15 @@ class OrganisationRestoreIT {
             String removed = createOrg(browser, owner);
             String survivor = createOrg(browser, owner);
             String unknown = createOrg(browser, owner);
+            Owner otherOwner = login(browser, "fixture-bob");
+            String disconnected = createOrg(browser, otherOwner);
             OrganisationConnections.Attempt pending;
             try (var app = start(pg, keys)) {
                 var connections = app.getBean(OrganisationConnections.class);
                 for (String org : new String[]{removed, survivor}) {
                     assertThat(connections.resume(connections.stage(handoff(browser, owner, org, "enable")))).isEqualTo(ACTIVE);
                 }
+                assertThat(connections.resume(connections.stage(handoff(browser, otherOwner, disconnected, "enable")))).isEqualTo(ACTIVE);
                 pending = connections.stage(handoff(browser, owner, unknown, "enable"));
                 assertThatThrownBy(() -> app.getBean(ConnectionApi.class).lifecycle(unknown))
                         .isInstanceOfSatisfying(SottoClient.Failure.class, f -> assertThat(f.kind()).isEqualTo(SottoClient.Kind.NOT_FOUND));
@@ -43,12 +46,14 @@ class OrganisationRestoreIT {
             seed(source, removed, 1);
             seed(source, survivor, 257);
             seed(source, unknown, 1);
+            seed(source, disconnected, 1);
             source.update("UPDATE connection_attempts SET retry_at = 'epoch' WHERE org_id = ?", unknown);
             run(pg, "pg_dump", "-U", "sotto_access", "-d", "sotto_access", "-Fc", "-n", "access", "-f", "/tmp/access.dump");
 
             call(browser, SOTTO.resolve("/orgs/" + removed + "/deletion"), "POST", owner.cookie(),
                     "{\"confirm_org_id\":\"" + removed + "\",\"acknowledge_subscription_cancellation\":true}", 202);
             OrganisationPurgeIT.completeFixtureDeletion(removed);
+            call(browser, SOTTO.resolve(API + disconnected + "/connection"), "DELETE", otherOwner.cookie(), null, 204);
             run(pg, "createdb", "-U", "postgres", "-T", "template0", "recovered");
             run(pg, "psql", "-X", "-U", "postgres", "-d", "recovered", "-c",
                     "REVOKE ALL ON DATABASE recovered FROM PUBLIC; GRANT CONNECT ON DATABASE recovered TO sotto_access; "
@@ -58,18 +63,24 @@ class OrganisationRestoreIT {
 
             var db = database(pg, "recovered");
             assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE restore_check_at IS NOT NULL", Integer.class))
-                    .isEqualTo(3);
+                    .isEqualTo(4);
             pg.copyFileToContainer(MountableFile.forHostPath("scripts/cloud-pilot-status.sql"), "/tmp/cloud-pilot-status.sql");
             String status = run(pg, "psql", "-X", "-q", "--csv", "-v", "ON_ERROR_STOP=1", "-U", "sotto_access",
                     "-d", "recovered", "-f", "/tmp/cloud-pilot-status.sql");
-            assertThat(status).contains("guarded_organisations,due_restore_checks,confirmed_purges_remaining,due_lifecycle_checks\n3,3,0,0")
-                    .doesNotContain(removed, survivor, unknown, "Payroll", "recent", "expired");
+            assertThat(status).contains("guarded_organisations,due_restore_checks,confirmed_purges_remaining,due_lifecycle_checks\n4,4,0,0")
+                    .doesNotContain(removed, survivor, unknown, disconnected, "Payroll", "recent", "expired");
             // Hold the survivor behind its durable deadline while the first process handles the other two.
             db.update("UPDATE organisation_connections SET restore_check_at = 'infinity' WHERE org_id = ?", survivor);
             try (var app = startRecovery(pg, keys)) {
                 var connections = app.getBean(OrganisationConnections.class);
                 await().atMost(Duration.ofSeconds(45)).until(() -> count(db, "organisation_connections", removed) == 0
-                        && awaitingRetry(db, unknown));
+                        && count(db, "available_organisation_connections", disconnected) == 1 && awaitingRetry(db, unknown));
+                assertThat(db.queryForObject("""
+                        SELECT num_nonnulls(active_attempt, connection_id, key_id, credential)
+                        FROM organisation_connections WHERE org_id = ?
+                        """, Integer.class, disconnected)).isZero();
+                assertThat(count(db, "access_requests", disconnected)).isOne();
+                assertThat(connections.forMember(disconnected, otherOwner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(count(db, "access_requests", survivor)).isEqualTo(258);
                 assertThat(count(db, "access_requests", removed)).isZero();
@@ -92,6 +103,7 @@ class OrganisationRestoreIT {
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(UNAVAILABLE);
                 assertThat(connections.resume(connections.stage(handoff(browser, owner, survivor, "rotate")))).isEqualTo(ACTIVE);
                 assertThat(connections.forMember(survivor, owner.identity())).isEqualTo(ACTIVE);
+                assertThat(connections.forMember(survivor, otherOwner.identity())).isEqualTo(FORBIDDEN);
                 assertThat(count(db, "available_organisation_connections", unknown)).isZero();
                 assertThat(count(db, "access_requests", unknown)).isEqualTo(2);
             }
