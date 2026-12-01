@@ -564,15 +564,18 @@ class AccessRequestsPostgresIT {
                 WHERE issuer = ? AND org_id = ?
                 """, actor.issuer(), org);
 
-        new RequestRetention(db, clock, "another issuer", Duration.ZERO).expire();
+        new RequestRetention(db, clock, "another issuer", Duration.ZERO, false).expire();
         assertThat(db.queryForObject("SELECT count(*) FROM access_requests WHERE org_id = ?", Integer.class, org)).isEqualTo(8);
-        new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(90)).expire();
+        new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(90), true).expire();
         for (UUID id : expired) {
             assertThat(db.queryForObject("SELECT count(*) FROM request_history WHERE request_id = ?", Integer.class, id)).isZero();
         }
         assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
                 .containsExactlyInAnyOrder(pending, approved, recent);
-        var shorter = new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(30));
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(30), true))
+                .withMessage("Cloud history retention must be 90 days");
+        var shorter = new RequestRetention(db, clock, actor.issuer(), Duration.ofDays(30), false);
         shorter.expire();
         shorter.expire();
         assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
@@ -594,7 +597,7 @@ class AccessRequestsPostgresIT {
         worker(now).checkDue();
         verify(connections, never()).checkGrant(anyString(), anyString(), anyString());
         assertThat(db.queryForObject("SELECT next_check_at FROM access_requests WHERE id = ?", java.sql.Timestamp.class, pending)).isEqualTo(due);
-        new RequestRetention(db, Clock.fixed(now, ZoneOffset.UTC), actor.issuer(), Duration.ZERO).expire();
+        new RequestRetention(db, Clock.fixed(now, ZoneOffset.UTC), actor.issuer(), Duration.ZERO, false).expire();
         assertThat(db.queryForList("SELECT id FROM access_requests WHERE org_id = ?", UUID.class, org))
                 .containsExactlyInAnyOrder(pending, expired);
     }

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 @Service
 @ConditionalOnProperty(name = "access.sotto.issuer")
 public class RequestRetention {
+    private static final Duration CLOUD_RETENTION = Duration.ofDays(90);
     private static final String EXPIRED = """
             SELECT r.id FROM request_history h JOIN access_requests r ON r.id = h.request_id
             WHERE r.issuer = ? AND h.state = r.state AND h.state NOT IN ('Pending', 'Approved')
@@ -23,7 +24,11 @@ public class RequestRetention {
     private final Duration retention;
 
     RequestRetention(JdbcTemplate db, Clock clock, @Value("${access.sotto.issuer}") String issuer,
-            @Value("${access.history.retention:90d}") Duration retention) {
+            @Value("${access.history.retention:90d}") Duration retention,
+            @Value("${access.cloud.policy.enabled:false}") boolean cloud) {
+        if (cloud && !CLOUD_RETENTION.equals(retention)) {
+            throw new IllegalArgumentException("Cloud history retention must be 90 days");
+        }
         if (retention.isNegative()) throw new IllegalArgumentException("History retention cannot be negative");
         this.db = db;
         this.clock = clock;
