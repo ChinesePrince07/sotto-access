@@ -87,6 +87,20 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void reviewQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch() throws Exception {
+        var reviewer = signIn("reviewer");
+        var otherId = UUID.randomUUID();
+        var entries = List.of(
+                new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH),
+                new AccessRequests.QueueEntry(otherId, "Staging", "member-sam", Instant.EPOCH));
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(entries, false, true));
+
+        assertThat(page(QUEUE))
+                .containsPattern("<a href=\"" + history + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
+                .containsPattern("<a href=\"/requests/" + otherId + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
+    }
+
+    @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
         when(requests.detail(requester, id)).thenReturn(detail("Pending", true));
