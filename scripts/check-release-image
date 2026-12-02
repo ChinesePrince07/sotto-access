@@ -9,7 +9,24 @@ fi
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 : "${ACCESS_IMAGE:?set ACCESS_IMAGE to the local image under test}"
+
+cleanup() {
+    local status=$?
+    local cleanup_status=0
+    if [[ $network_created == true ]]; then
+        "${compose[@]}" down --volumes >/dev/null || cleanup_status=$?
+        docker network rm "$ACCESS_EDGE_NETWORK" >/dev/null || cleanup_status=$?
+    fi
+    rm -rf -- "$scratch" || cleanup_status=$?
+    if (( status != 0 )); then
+        exit "$status"
+    fi
+    exit "$cleanup_status"
+}
+
+network_created=false
 scratch=$(mktemp -d)
+trap cleanup EXIT
 ACCESS_EDGE_NETWORK="access-smoke-$(openssl rand -hex 6)"
 export ACCESS_EDGE_NETWORK
 export ACCESS_KEY_DIRECTORY="$scratch/keys" ACCESS_HOST=access.example.test
@@ -36,13 +53,8 @@ if [[ ${1:-} == --cloud ]]; then
 else
     compose+=(-f "$scratch/override.yaml")
 fi
-cleanup() {
-    "${compose[@]}" down --volumes >/dev/null
-    docker network rm "$ACCESS_EDGE_NETWORK" >/dev/null
-    rm -rf -- "$scratch"
-}
 docker network create "$ACCESS_EDGE_NETWORK" >/dev/null
-trap cleanup EXIT
+network_created=true
 "${compose[@]}" up -d
 port=$("${compose[@]}" port access 8080)
 if ! curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 1 \
