@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Check the dedicated backup bucket's effective policy and object inventory."""
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+BUCKET = re.compile(r"gs://([a-z0-9._-]+)")
+ARCHIVE = re.compile(r"access/(\d{8}T\d{6}Z)\.dump")
+LIFECYCLE = Path(__file__).resolve().parents[1] / "deploy/cloud-backup-lifecycle.json"
+INVENTORY_DEADLINE = timedelta(days=29)
+MAX_AGE = timedelta(days=30)
+
+
+def storage_json(*args):
+    return json.loads(subprocess.check_output(
+        ["gcloud", "storage", *args, "--raw", "--format=json"]
+    ))
+
+
+def verify_policy(metadata, bucket):
+    if metadata.get("name") != bucket:
+        raise ValueError("Cloud Storage returned metadata for a different bucket")
+    errors = []
+    if metadata.get("lifecycle") != json.loads(LIFECYCLE.read_text()):
+        errors.append("Apply the checked-in Cloud backup lifecycle rule")
+    iam = metadata.get("iamConfiguration", {})
+    if iam.get("publicAccessPrevention") != "enforced":
+        errors.append("Enforce public access prevention")
+    if iam.get("uniformBucketLevelAccess", {}).get("enabled") is not True:
+        errors.append("Enable uniform bucket-level access")
+    soft_delete = metadata.get("softDeletePolicy", {})
+    if str(soft_delete.get("retentionDurationSeconds", "0")) != "0":
+        errors.append("Disable soft delete")
+    if soft_delete.get("hardDeletePause", {}).get("enabled", False) is not False:
+        errors.append("Disable the hard delete pause")
+    if metadata.get("versioning", {}).get("enabled", False) is not False:
+        errors.append("Disable object versioning")
+    if metadata.get("defaultEventBasedHold", False) is not False:
+        errors.append("Disable default event-based holds")
+    if "retentionPolicy" in metadata or metadata.get("objectRetention", {}).get("mode") == "Enabled":
+        errors.append("Use a bucket without retention policies or Object Retention Lock")
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def archive_time(obj):
+    match = ARCHIVE.fullmatch(obj["name"])
+    if not match:
+        raise ValueError("unexpected archive object name")
+    dump_started = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    uploaded = timestamp(obj["timeCreated"])
+    return min(dump_started, uploaded), max(dump_started, uploaded)
+
+
+def timestamp(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp needs a time zone")
+    return parsed
+
+
+def inventory(bucket, now, *, soft_deleted=False):
+    flags = ["--soft-deleted"] if soft_deleted else []
+    objects = storage_json("objects", "list", f"{bucket}/**", "--exhaustive", *flags)
+    if not isinstance(objects, list):
+        raise ValueError("Cloud Storage did not return an object list")
+    overdue = held = invalid = soft_expiry = 0
+    for obj in objects:
+        try:
+            oldest, newest = archive_time(obj)
+            if newest > now:
+                raise ValueError("archive timestamp is in the future")
+            if soft_deleted and timestamp(obj["hardDeleteTime"]) > oldest + MAX_AGE:
+                soft_expiry += 1
+        except (ValueError, KeyError, TypeError, AttributeError):
+            invalid += 1
+            continue
+        if now - oldest >= INVENTORY_DEADLINE:
+            overdue += 1
+        if obj.get("eventBasedHold") or obj.get("temporaryHold") or obj.get("retention"):
+            held += 1
+    kind = "Soft-deleted" if soft_deleted else "Live and noncurrent"
+    print(f"{kind} generations: {len(objects)}")
+    if overdue or held or invalid or soft_expiry:
+        return (f"{kind} generations need attention. Overdue: {overdue}. Held or retained: {held}. "
+                f"Unrecognised or incomplete: {invalid}. Deferred beyond 30 days: {soft_expiry}.")
+    return None
+
+
+def check(bucket):
+    match = BUCKET.fullmatch(bucket)
+    if not match:
+        raise ValueError("Supply one gs://bucket URL")
+    metadata = storage_json("buckets", "describe", bucket)
+    verify_policy(metadata, match[1])
+    print("Cloud backup bucket policy passed")
+
+    now = datetime.now(timezone.utc)
+    errors = [inventory(bucket, now), inventory(bucket, now, soft_deleted=True)]
+    failures = [error for error in errors if error]
+    if failures:
+        raise ValueError("\n".join(failures))
+    print("Cloud backup inventory passed")
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("Usage: check-cloud-access-backup-bucket gs://bucket")
+        check(sys.argv[1])
+    except subprocess.CalledProcessError:
+        sys.exit("Could not read Cloud Storage bucket metadata or inventory")
+    except (ValueError, OSError) as failure:
+        sys.exit(str(failure))
+    except (AttributeError, KeyError, TypeError):
+        sys.exit("Cloud Storage returned malformed bucket metadata")

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Exercise the checks with disposable Cloud Storage metadata."""
+
+from contextlib import redirect_stdout
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from io import StringIO
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).with_name("check-cloud-access-backup-bucket")
+CHECKER = runpy.run_path(str(SCRIPT))
+NOW = datetime(2026, 12, 2, tzinfo=timezone.utc)
+BUCKET = "gs://fixture"
+LIFECYCLE = {"rule": [{"action": {"type": "Delete"}, "condition": {"age": 28}}]}
+POLICY = {
+    "name": "fixture",
+    "lifecycle": LIFECYCLE,
+    "iamConfiguration": {
+        "publicAccessPrevention": "enforced",
+        "uniformBucketLevelAccess": {"enabled": True},
+    },
+    "softDeletePolicy": {"retentionDurationSeconds": "0"},
+}
+
+
+def archive(age, **extra):
+    start = NOW - age
+    return {
+        "name": f"access/{start:%Y%m%dT%H%M%SZ}.dump",
+        "timeCreated": start.isoformat(),
+        **extra,
+    }
+
+
+class CloudBackupBucketTest(unittest.TestCase):
+    def test_requires_the_dedicated_bucket_policy(self):
+        verify_policy = CHECKER["verify_policy"]
+        verify_policy(POLICY, "fixture")
+        changed = deepcopy(POLICY)
+        changed["lifecycle"]["rule"][0]["condition"]["matchesPrefix"] = ["other/"]
+        cases = [
+            (changed, "lifecycle rule"),
+            ({**POLICY, "softDeletePolicy": {"retentionDurationSeconds": "604800"}}, "soft delete"),
+            ({**POLICY, "softDeletePolicy": {"hardDeletePause": {"enabled": True}}}, "hard delete pause"),
+            ({**POLICY, "versioning": {"enabled": True}}, "versioning"),
+            ({**POLICY, "defaultEventBasedHold": True}, "event-based holds"),
+            ({**POLICY, "retentionPolicy": {"retentionPeriod": "86400"}}, "retention policies"),
+            ({**POLICY, "objectRetention": {"mode": "Enabled"}}, "retention policies"),
+            ({**POLICY, "iamConfiguration": {}}, "public access prevention"),
+        ]
+        for metadata, error in cases:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                verify_policy(metadata, "fixture")
+        with self.assertRaisesRegex(ValueError, "different bucket"):
+            verify_policy(POLICY, "another")
+
+    @patch("subprocess.check_output")
+    def test_checks_both_inventories_without_listing_object_names(self, command):
+        command.side_effect = [json.dumps(i) for i in [POLICY, [], []]]
+        with redirect_stdout(StringIO()) as output:
+            CHECKER["check"](BUCKET)
+        self.assertIn("Cloud backup inventory passed", output.getvalue())
+        argv = [call.args[0] for call in command.call_args_list]
+        self.assertEqual(argv[0], ["gcloud", "storage", "buckets", "describe", BUCKET, "--raw", "--format=json"])
+        self.assertEqual(argv[1], ["gcloud", "storage", "objects", "list", f"{BUCKET}/**", "--exhaustive", "--raw", "--format=json"])
+        self.assertEqual(argv[2], [*argv[1][:-2], "--soft-deleted", "--raw", "--format=json"])
+
+    @patch("subprocess.check_output")
+    def test_flags_overdue_held_and_unrecognised_archives(self, command):
+        command.return_value = json.dumps([
+            archive(timedelta(days=29) - timedelta(seconds=1)),
+            archive(timedelta(days=29), timeCreated=(NOW - timedelta(days=28)).isoformat()),
+            archive(timedelta(days=2), temporaryHold=True),
+            {"name": "private-unexpected-object"},
+        ])
+        with redirect_stdout(StringIO()) as output:
+            result = CHECKER["inventory"](BUCKET, NOW)
+        self.assertIn("Overdue: 1. Held or retained: 1. Unrecognised or incomplete: 1", result)
+        self.assertNotIn("private-unexpected-object", result + output.getvalue())
+
+    @patch("subprocess.check_output")
+    def test_flags_soft_deleted_archives_past_the_expiry_limit(self, command):
+        command.return_value = json.dumps([
+            archive(timedelta(days=27), hardDeleteTime=(NOW + timedelta(days=3)).isoformat()),
+            archive(timedelta(days=27), hardDeleteTime=(NOW + timedelta(days=4)).isoformat()),
+        ])
+        with redirect_stdout(StringIO()):
+            result = CHECKER["inventory"](BUCKET, NOW, soft_deleted=True)
+        self.assertIn("Deferred beyond 30 days: 1", result)
+
+
+if __name__ == "__main__":
+    unittest.main()
