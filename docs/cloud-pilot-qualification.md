@@ -4,13 +4,13 @@ Use the paired gate and a private staging deployment to collect evidence for the
 
 ## Identify the candidate pair
 
-Take the Sotto source revision and canonical contract from [the Cloud pin](../contracts/sotto/cloud/revision). This revision includes the Cloud pilot entry. Take the Access source revision from the same CI run that builds the image and runs the protocol tests. The image smoke test checks that the packaged JAR matches the build. Record the registry digest of each image actually deployed for hosted qualification. [Sotto pilot entry](https://github.com/getsotto/sotto/pull/940)
+Take the Sotto source revision and canonical contract from [the Cloud pin](../contracts/sotto/cloud/revision). This revision includes the Cloud pilot entry. Take the Access source revision from the same CI run that builds the image and runs the protocol tests. The managed Compose smoke test checks that the packaged JAR matches the build and verifies the effective Cloud configuration. The paired image gate runs that same image through Cloud opt-in, export and expiry. Record the registry digest of each image actually deployed for hosted qualification. [Sotto pilot entry](https://github.com/getsotto/sotto/pull/940)
 
 Use the [base Compose file](../deploy/compose.yaml), [Cloud overlay](../deploy/cloud.compose.yaml) and [backup lifecycle rule](../deploy/cloud-backup-lifecycle.json) from that Access revision. Record the configuration revisions, effective history duration, bucket lifecycle and admission list in the private evidence record. Keep the list empty at initial startup and use disposable organisations for the rehearsal. [Managed pilot operations](cloud-pilot-operations.md)
 
 ## Run the acceptance matrix
 
-Run the default Maven verification, the Cloud eligibility gate and the Cloud restore gate from a clean Access checkout. CI runs these against disposable databases and the pinned Sotto issuer. Use the same candidate pair and checklist for hosted qualification. [Protocol gate commands](protocol-gate.md#cloud-request-policy)
+Run the default Maven verification, the Cloud eligibility gate, the packaged Cloud candidate gate and the Cloud restore gate from a clean Access checkout. CI runs these against disposable databases and the pinned Sotto issuer. Use the same candidate pair and checklist for hosted qualification. [Protocol gate commands](protocol-gate.md#cloud-request-policy)
 
 | Check | Expected evidence |
 | --- | --- |

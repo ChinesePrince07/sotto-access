@@ -10,10 +10,10 @@ maven_args=(-Pprotocol-gate)
 features=e2e-access-protocol
 callback_scheme=http
 test_class=SottoSignInIT
-if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore || ${1:-} == --release || ${1:-} == --cloud || ${1:-} == --cloud-restore ]]; then
+if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogue || ${1:-} == --purge || ${1:-} == --restore || ${1:-} == --release || ${1:-} == --cloud || ${1:-} == --cloud-restore || ${1:-} == --cloud-image ]]; then
     mode=$1
     shift
-    if [[ $mode == --cloud || $mode == --cloud-restore ]]; then contract="$contract/cloud"; fi
+    if [[ $mode == --cloud || $mode == --cloud-restore || $mode == --cloud-image ]]; then contract="$contract/cloud"; fi
     sotto_revision=$(cat "$contract/revision")
     features=e2e-mock-oauth
     fixture_args+=(--production-issuer)
@@ -28,6 +28,10 @@ if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogu
         test_class=OrganisationRestoreIT
         maven_args+=(-Dsotto.protocol.cloud-restore=true)
     fi
+    if [[ $mode == --cloud-image ]]; then
+        test_class=PackagedCloudIT
+        maven_args+=("-Dsotto.release.image=${ACCESS_IMAGE:?set the staged Access image}")
+    fi
     if [[ $mode == --release ]]; then
         test_class=PackagedReleaseIT
         maven_args+=("-Dsotto.release.image=${ACCESS_IMAGE:?set the staged Access image}"
@@ -36,7 +40,7 @@ if [[ ${1:-} == --application || ${1:-} == --connections || ${1:-} == --catalogu
     maven_args+=("-Dit.test=$test_class")
 fi
 if (( $# != 2 )); then
-    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
+    printf 'Usage: %s [--application|--connections|--catalogue|--purge|--restore|--release|--cloud|--cloud-restore|--cloud-image] /path/to/pinned/sotto /path/to/caddy\n' "$0" >&2
     exit 2
 fi
 
@@ -116,14 +120,14 @@ if [[ "$callback_scheme" == https ]]; then
     maven_args+=("-Dsotto.protocol.callback-store=$access_store")
 fi
 
-if [[ "$test_class" == PackagedReleaseIT ]]; then
+if [[ "$test_class" == PackagedReleaseIT || "$test_class" == PackagedCloudIT ]]; then
     openssl pkcs12 -in "$access_store" -passin pass:changeit -nodes -nocerts -out "$scratch_dir/access.key"
     openssl x509 -inform der -in "$scratch_dir/access.cer" -out "$scratch_dir/access.crt"
     maven_args+=("-Dsotto.release.edge-keys=$scratch_dir")
 fi
 
 server="$target_dir/debug/sotto-server"
-if [[ "$test_class" == CloudEligibilityIT ]]; then
+if [[ "$test_class" == CloudEligibilityIT || "$test_class" == PackagedCloudIT ]]; then
     server="$scratch_dir/connection-server"
     cp scripts/run-cloud-issuer-fixture "$server"
     ln -s "$target_dir/debug/sotto-server" "$scratch_dir/sotto-server"

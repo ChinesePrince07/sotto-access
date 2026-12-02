@@ -52,6 +52,7 @@ jobs:
           toolchain: stable
       - name: Run the paired Cloud scenario
         env:
+          ACCESS_IMAGE: sotto-access:cloud-candidate
           GOTOOLCHAIN: auto
           CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
@@ -66,4 +67,8 @@ jobs:
           go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 \
             --with github.com/mholt/caddy-ratelimit@v0.1.0 --output "$caddy"
           scripts/run-protocol-gate --cloud "$fixture" "$caddy"
+          docker build --tag "$ACCESS_IMAGE" .
+          scripts/check-release-image --cloud
+          docker image inspect --format 'Cloud candidate image ID {{.Id}}' "$ACCESS_IMAGE"
+          scripts/run-protocol-gate --cloud-image "$fixture" "$caddy"
           scripts/run-protocol-gate --cloud-restore "$fixture" "$caddy"
