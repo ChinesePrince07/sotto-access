@@ -23,6 +23,8 @@ jobs:
           java-version: '25'
           cache: maven
       - run: ./mvnw --batch-mode --no-transfer-progress verify
+      - name: Verify request link feedback
+        run: node --test src/test/js/request-link.test.mjs
       - name: Verify release-image cleanup
         run: scripts/test-check-release-image
       - name: Check the self hosted image
