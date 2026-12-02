@@ -10,14 +10,23 @@ To hand the tested Access image to a staging operator, dispatch CI on `main` and
 
 ```sh
 gh workflow run ci.yml -R getsotto/sotto-access --ref main
-# Set run_id to the successful dispatch before downloading.
-attempt=$(gh run view "$run_id" -R getsotto/sotto-access --json attempt --jq .attempt)
-gh run download "$run_id" -R getsotto/sotto-access \
-  --name "access-cloud-candidate-$run_id-$attempt" --dir access-cloud-candidate
-cd access-cloud-candidate
-shasum -a 256 -c SHA256SUMS
-docker image load --input access-image.tar.gz
-cat candidate.json
+```
+
+Set `run_id` to the ID of the dispatch you started. Wait for it to pass before
+downloading and loading the image.
+
+```sh
+(
+  set -e
+  gh run watch "$run_id" -R getsotto/sotto-access --exit-status
+  attempt=$(gh run view "$run_id" -R getsotto/sotto-access --json attempt --jq .attempt)
+  gh run download "$run_id" -R getsotto/sotto-access \
+    --name "access-cloud-candidate-$run_id-$attempt" --dir access-cloud-candidate
+  cd access-cloud-candidate
+  shasum -a 256 -c SHA256SUMS
+  docker image load --input access-image.tar.gz
+  cat candidate.json
+)
 ```
 
 Confirm the target matches the platform in the manifest and use the recorded Access commit when taking the deployment files. The CI runner builds one native Linux image and verifies the ID reported after reloading the archive. If the private deployment uses a registry, copy the loaded image to the staging registry and record its registry digest separately.
