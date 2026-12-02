@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Restart the disposable protocol issuer when the test changes Cloud admission."""
+"""Restart or stop the disposable issuer as requested by the Cloud gate."""
 import os
 from pathlib import Path
 import signal
@@ -25,15 +25,16 @@ def run():
     cloud_requested.unlink(missing_ok=True)
     admission = None
     while True:
-        if admission is not None:
+        if admission not in (None, "@offline"):
             env.update(SOTTO_DEPLOYMENT_MODE="cloud", SOTTO_CLOUD_ACCESS_PILOT="1",
                        SOTTO_CLOUD_ACCESS_PILOT_ORGS=admission)
-        server = subprocess.Popen([str(directory / "sotto-server")], env=env)
+        server = None
+        if admission != "@offline":
+            server = subprocess.Popen([str(directory / "sotto-server")], env=env)
         try:
             while True:
-                status = server.poll()
-                if status is not None:
-                    return status
+                if server is not None and server.poll() is not None:
+                    return server.returncode
                 try:
                     requested = cloud_requested.read_text().strip()
                 except FileNotFoundError:
@@ -42,7 +43,7 @@ def run():
                     break
                 time.sleep(0.1)
         finally:
-            if server.poll() is None:
+            if server is not None and server.poll() is None:
                 server.terminate()
                 try:
                     server.wait(timeout=5)
