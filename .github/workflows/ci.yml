@@ -28,6 +28,7 @@ jobs:
         run: |
           docker build --tag "$ACCESS_IMAGE" .
           scripts/check-release-image
+          docker image inspect --format 'Access candidate image ID {{.Id}}' "$ACCESS_IMAGE"
       - name: Verify the Cloud backup restore guard
         run: scripts/test-restore-cloud-access-backup
       - name: Compile the protocol gate

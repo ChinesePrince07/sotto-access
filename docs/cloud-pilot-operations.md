@@ -71,4 +71,4 @@ Poll the private database and collect the worker warnings in the operator log si
 - Confirmed purges remaining counts organisations blocked locally and awaiting final row removal. If it persists or grows, check the deletion worker and PostgreSQL availability.
 - Guarded organisations and due restore checks show outstanding verification. Investigate signed issuer lookup failures and confirm the Sotto recovery point before resuming the affected organisation.
 
-The SQL reports counts and durations. Keep the per-organisation restore query and confirmation record in the restricted recovery session. Record test evidence with the Sotto revision, Access digest, archive generation and guard counts. [Cloud recovery gate](protocol-gate.md#backup-restore)
+The SQL reports counts and durations. Keep the per-organisation restore query and confirmation record in the restricted recovery session. Record test evidence with the Sotto revision, Access digest, archive generation and guard counts. [Pilot qualification and release decision](cloud-pilot-qualification.md)

@@ -53,10 +53,10 @@ final class ConnectedFixture {
         return start(pg, keys, database, false);
     }
 
-    static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys, String database, boolean cloud) throws Exception {
+    static ConfigurableApplicationContext start(PostgreSQLContainer pg, Path keys, String database, boolean cloud, String... extraSettings) throws Exception {
         var settings = ProtocolFixture.JSON.readTree(Path.of(System.getProperty("sotto.protocol.connection")).toFile());
         Path deployment = Path.of(settings.required("deployment_key_path").asString());
-        return new SpringApplicationBuilder(SottoAccessApplication.class).run(
+        return new SpringApplicationBuilder(SottoAccessApplication.class).properties(extraSettings).run(
                 "--access.cloud.policy.enabled=" + cloud, "--access.connections.enabled=true", "--access.connections.key-file=" + keys,
                 "--access.sotto.enabled=true", "--access.sotto.issuer=" + FIXTURE.issuer(),
                 "--access.sotto.callback=" + FIXTURE.callback(), "--access.sotto.client-id=" + FIXTURE.clientId(),
@@ -145,13 +145,17 @@ final class ConnectedFixture {
     }
 
     static HttpResponse<String> signInAt(HttpClient browser, Owner owner, URI target) throws Exception {
+        return signInAt(browser, owner, target, 200);
+    }
+
+    static HttpResponse<String> signInAt(HttpClient browser, Owner owner, URI target, int status) throws Exception {
         var entry = request(browser, target, null);
         var start = request(browser, target.resolve(location(entry)), null);
         var authorised = request(browser, location(start), owner.cookie());
         var callback = request(browser, location(authorised), null);
         assertThat(target.resolve(location(callback))).isEqualTo(target);
         var page = request(browser, target, null);
-        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(page.statusCode()).isEqualTo(status);
         return page;
     }
 
