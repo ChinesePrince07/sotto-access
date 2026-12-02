@@ -28,13 +28,15 @@ jobs:
         run: |
           docker build --tag "$ACCESS_IMAGE" .
           scripts/check-release-image
+      - name: Verify the Cloud backup restore guard
+        run: scripts/test-restore-cloud-access-backup
       - name: Compile the protocol gate
         run: ./mvnw --batch-mode --no-transfer-progress -Pprotocol-gate test-compile
 
   cloud-protocol:
     name: Cloud protocol gate
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -63,3 +65,4 @@ jobs:
           go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 \
             --with github.com/mholt/caddy-ratelimit@v0.1.0 --output "$caddy"
           scripts/run-protocol-gate --cloud "$fixture" "$caddy"
+          scripts/run-protocol-gate --cloud-restore "$fixture" "$caddy"

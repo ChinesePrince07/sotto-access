@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Import a current Cloud Storage archive with the standard Access restore guard."""
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+MAX_AGE = timedelta(days=30)
+ARCHIVE = re.compile(r"gs://[a-z0-9._-]+/access/(\d{8}T\d{6}Z)\.dump")
+
+
+def require_current(created):
+    age = datetime.now(timezone.utc) - created
+    if age < timedelta(0) or age >= MAX_AGE:
+        raise ValueError("The Cloud Access backup is outside the 30 day restore window")
+
+
+def restore(uri):
+    match = ARCHIVE.fullmatch(uri)
+    if not match:
+        raise ValueError("Supply one gs://bucket/access/YYYYMMDDTHHMMSSZ.dump archive")
+    dump_started = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    require_current(dump_started)
+    metadata = json.loads(subprocess.check_output(
+        ["gcloud", "storage", "objects", "describe", "--raw", "--format=json", uri]
+    ))
+    uploaded = datetime.fromisoformat(metadata["timeCreated"].replace("Z", "+00:00"))
+    require_current(uploaded)
+    generation = metadata["generation"]
+    if not isinstance(generation, str) or not re.fullmatch(r"[0-9]+", generation):
+        raise ValueError("The archive metadata did not identify one Cloud Storage generation")
+
+    with tempfile.TemporaryDirectory(prefix="access-restore-") as temporary:
+        archive = Path(temporary) / "access.dump"
+        # Read the generation whose metadata we checked, even if the object name changes.
+        subprocess.run(["gcloud", "storage", "cp", f"{uri}#{generation}", str(archive)], check=True)
+        require_current(dump_started)
+        require_current(uploaded)
+        subprocess.run([Path(__file__).with_name("restore-access-backup"), archive], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        if len(sys.argv) != 2:
+            raise ValueError("Usage: restore-cloud-access-backup gs://bucket/access/YYYYMMDDTHHMMSSZ.dump")
+        restore(sys.argv[1])
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as failure:
+        sys.exit(str(failure))

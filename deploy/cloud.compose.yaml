@@ -1,0 +1,12 @@
+name: sotto-access-cloud
+services:
+  access:
+    profiles: [pilot]
+    environment:
+      ACCESS_CLOUD_POLICY_ENABLED: "true"
+      ACCESS_HISTORY_RETENTION: 90d
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/sotto_access
+
+networks:
+  edge:
+    name: ${ACCESS_EDGE_NETWORK:-sotto-access-cloud-edge}
