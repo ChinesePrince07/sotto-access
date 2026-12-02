@@ -81,7 +81,10 @@ class CloudEligibilityIT {
                     db.update("INSERT INTO environment_publications (issuer, org_id, env_id, label) VALUES (?, ?, ?, ?)",
                             FIXTURE.issuer().toString(), org, publication[0], publication[1]);
                 }
-                String memberToken = csrf(signInAt(memberWeb, member, environment).body());
+                var bookmarked = signInAt(memberWeb, member, URI.create(catalogue + "?page=2"));
+                assertThat(bookmarked.body()).contains("Previous page").doesNotContain("Payments");
+                assertThat(request(memberWeb, catalogue, null).body()).contains("Payments");
+                String memberToken = csrf(request(memberWeb, environment, null).body());
                 var submitted = submit(memberWeb, URI.create(environment + "/requests"), memberToken, "private handover");
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI approved = SETUP.resolve(location(submitted));

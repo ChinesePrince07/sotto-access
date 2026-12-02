@@ -4,7 +4,8 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -12,29 +13,42 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LoginBoundaryTest {
     private static final String QUEUE = "/orgs/team/reviews";
+    private static final String CATALOGUE = "/orgs/team/environments";
 
-    @Test
-    void carriesOnlyTheQueuePageIntoSignIn() throws Exception {
-        var request = new MockHttpServletRequest("GET", QUEUE);
+    @ParameterizedTest
+    @ValueSource(strings = {QUEUE, CATALOGUE})
+    void carriesOnlyTheListPageIntoSignIn(String path) throws Exception {
+        var request = new MockHttpServletRequest("GET", path);
         request.addParameter("page", "2");
         request.addParameter("filter", "old");
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(request, response);
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
-                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + QUEUE + "?page=2");
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path + "?page=2");
 
-        assertThat(LoginBoundary.allowed(QUEUE + "?page=02")).isTrue();
-        assertThat(LoginBoundary.allowed(QUEUE + "?page=" + Integer.MAX_VALUE)).isTrue();
-        for (String target : List.of(QUEUE + "?page=2147483648", QUEUE + "?page=2&filter=old",
+        assertThat(LoginBoundary.allowed(path + "?page=2")).isTrue();
+        assertThat(LoginBoundary.allowed(path + "?page=02")).isTrue();
+        assertThat(LoginBoundary.allowed(path + "?page=" + Integer.MAX_VALUE)).isTrue();
+        for (String target : List.of(path + "?page=2147483648", path + "?page=2&filter=old",
                 "/orgs/team/connection?page=2", "/orgs/team/environments/reviews?page=2")) {
             assertThat(LoginBoundary.allowed(target)).as(target).isFalse();
         }
     }
 
-    @Test
-    void refusesAnInvalidOrAmbiguousQueuePageBeforeStartingSignIn() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {QUEUE, CATALOGUE})
+    void keepsTheDefaultListDestinationWhenNoPageWasRequested(String path) throws Exception {
+        var response = new MockHttpServletResponse();
+        LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {QUEUE, CATALOGUE})
+    void refusesAnInvalidOrAmbiguousListPageBeforeStartingSignIn(String path) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
-            var request = new MockHttpServletRequest("GET", QUEUE);
+            var request = new MockHttpServletRequest("GET", path);
             request.addParameter("page", pages);
             var response = new MockHttpServletResponse();
             LoginBoundary.startSignIn(request, response);
