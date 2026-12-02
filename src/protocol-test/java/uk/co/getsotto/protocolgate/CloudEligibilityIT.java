@@ -71,6 +71,7 @@ class CloudEligibilityIT {
             URI entry = SOTTO.resolve(API + org + "/entry");
             URI otherEntry = SOTTO.resolve(API + otherOrg + "/entry");
             URI grantRequest;
+            URI pending;
             try (var app = startCloud(pg, keys); var ownerWeb = browser(); var memberWeb = browser();
                     var reviewerWeb = browser(); var outsiderWeb = browser()) {
                 assertThat(request(api, entry, member.cookie()).statusCode()).isEqualTo(404);
@@ -94,7 +95,8 @@ class CloudEligibilityIT {
                 var submitted = submit(memberWeb, URI.create(environment + "/requests"), memberToken, "private handover");
                 assertThat(submitted.statusCode()).isEqualTo(303);
                 URI approved = SETUP.resolve(location(submitted));
-                URI pending = requestAccess(memberWeb, pendingEnvironment, memberToken);
+                pending = requestAccess(memberWeb, pendingEnvironment, memberToken);
+                assertThat(request(memberWeb, approved, null).body()).contains("Copy request link");
                 String reviewerToken = csrf(signInAt(reviewerWeb, reviewer, approved).body());
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
 
@@ -163,8 +165,13 @@ class CloudEligibilityIT {
             }
 
             assertThatThrownBy(() -> request(api, SETUP, null)).isInstanceOf(ConnectException.class);
-            call(api, SOTTO.resolve("/environments/" + grantEnvironment + "/grants"), "POST", owner.cookie(),
-                    "{\"user_id\":\"" + member.identity().userId() + "\",\"enc_vault_key\":\"AQID\"}", 200);
+            setCoverageEnd(upstream, member.identity().userId(), -1);
+            for (String target : List.of(grantEnvironment, second)) {
+                call(api, SOTTO.resolve("/environments/" + target + "/grants"), "POST", owner.cookie(),
+                        "{\"user_id\":\"" + member.identity().userId() + "\",\"enc_vault_key\":\"AQID\"}", 200);
+                var grant = call(api, SOTTO.resolve("/environments/" + target + "/grant"), "GET", member.cookie(), null, 200);
+                assertThat(ProtocolFixture.JSON.readTree(grant.body()).required("enc_vault_key").asString()).isEqualTo("AQID");
+            }
 
             ConnectionApi.Stage active;
             try (var app = startCloud(pg, keys); var ownerWeb = browser()) {
@@ -174,6 +181,9 @@ class CloudEligibilityIT {
                     var refreshed = request(ownerWeb, grantRequest, null);
                     assertThat(refreshed.statusCode()).isEqualTo(200);
                     assertThat(refreshed.body()).contains("<dd>Fulfilled</dd>", "<strong>Approved</strong>");
+                    var shortcut = request(ownerWeb, pending, null);
+                    assertThat(shortcut.statusCode()).isEqualTo(200);
+                    assertThat(shortcut.body()).contains("<dd>Access already granted</dd>").doesNotContain("<strong>Approved</strong>");
                 });
 
                 var connections = app.getBean(ConnectionApi.class);
