@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${0##*/}" in
+    gcloud)
+        if [[ $# == 6 && $1 == storage && $2 == objects && $3 == describe &&
+              $4 == --raw && $5 == --format=json && $6 == "$RESTORE_FIXTURE_URI" ]]; then
+            printf '%s\n' "$RESTORE_FIXTURE_METADATA"
+        elif [[ $# == 4 && $1 == storage && $2 == cp && $3 == "$RESTORE_FIXTURE_URI#123" ]]; then
+            cp -- "$RESTORE_FIXTURE_ARCHIVE" "$4"
+        else
+            echo 'Unexpected Cloud Storage fixture command' >&2
+            exit 2
+        fi
+        ;;
+    pg_restore)
+        # Read the downloaded archive through the disposable database container's PostgreSQL client.
+        arguments=$(($# - 1))
+        exec docker exec -i "$RESTORE_FIXTURE_CONTAINER" pg_restore "${@:1:$arguments}" < "${!#}"
+        ;;
+    psql)
+        exec docker exec -i --env PGUSER --env PGDATABASE "$RESTORE_FIXTURE_CONTAINER" psql "$@"
+        ;;
+    *)
+        echo 'Unexpected recovery fixture executable' >&2
+        exit 2
+        ;;
+esac

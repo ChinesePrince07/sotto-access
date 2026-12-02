@@ -58,8 +58,12 @@ class OrganisationRestoreIT {
             run(pg, "psql", "-X", "-U", "postgres", "-d", "recovered", "-c",
                     "REVOKE ALL ON DATABASE recovered FROM PUBLIC; GRANT CONNECT ON DATABASE recovered TO sotto_access; "
                     + "REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA access AUTHORIZATION sotto_access");
-            pg.copyFileToContainer(MountableFile.forHostPath("scripts/restore-access-backup", 0755), "/tmp/restore-access-backup");
-            run(pg, "env", "PGUSER=sotto_access", "PGDATABASE=recovered", "/tmp/restore-access-backup", "/tmp/access.dump");
+            if (Boolean.getBoolean("sotto.protocol.cloud-restore")) {
+                CloudArchiveFixture.restore(pg, directory);
+            } else {
+                pg.copyFileToContainer(MountableFile.forHostPath("scripts/restore-access-backup", 0755), "/tmp/restore-access-backup");
+                run(pg, "env", "PGUSER=sotto_access", "PGDATABASE=recovered", "/tmp/restore-access-backup", "/tmp/access.dump");
+            }
 
             var db = database(pg, "recovered");
             assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE restore_check_at IS NOT NULL", Integer.class))
