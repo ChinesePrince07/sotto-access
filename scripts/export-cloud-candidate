@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if (( $# != 2 )); then
+    printf 'Usage: %s IMAGE NEW_OUTPUT_DIRECTORY\n' "$0" >&2
+    exit 2
+fi
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+output=$2
+image_id=$(docker image inspect --format '{{.Id}}' -- "$1")
+platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' -- "$image_id")
+image_revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' -- "$image_id")
+access_revision=$(git -C "$root" rev-parse HEAD)
+if [[ "$image_revision" != "$access_revision" ]]; then
+    printf 'The image revision label does not match the Access checkout.\n' >&2
+    exit 1
+fi
+
+contract="$root/contracts/sotto/cloud"
+sotto_revision=$(cat "$contract/revision")
+contract_digest=$(shasum -a 256 "$contract/v1.openapi.yaml" | cut -d ' ' -f 1)
+mkdir -- "$output"
+output=$(cd -- "$output" && pwd -P)
+trap 'rm -rf -- "$output"' EXIT
+
+# Saving by ID binds the archive to the inspected image even if a tag is moved.
+docker image save "$image_id" | gzip -n > "$output/access-image.tar.gz"
+python3 - "$access_revision" "$sotto_revision" "$contract_digest" "$image_id" "$platform" > "$output/candidate.json" <<'PY'
+import json
+import sys
+
+fields = ("access_revision", "sotto_revision", "sotto_contract_sha256", "access_image_id", "platform")
+print(json.dumps(dict(zip(fields, sys.argv[1:])), indent=2))
+PY
+(
+    cd -- "$output"
+    shasum -a 256 access-image.tar.gz candidate.json > SHA256SUMS
+)
+trap - EXIT

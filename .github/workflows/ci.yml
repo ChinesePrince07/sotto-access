@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -69,8 +70,27 @@ jobs:
           go run github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 build v2.11.9 \
             --with github.com/mholt/caddy-ratelimit@v0.1.0 --output "$caddy"
           scripts/run-protocol-gate --cloud "$fixture" "$caddy"
-          docker build --tag "$ACCESS_IMAGE" .
+          access_revision=$(git rev-parse HEAD)
+          docker build --label "org.opencontainers.image.revision=$access_revision" --tag "$ACCESS_IMAGE" .
+          candidate_id=$(docker image inspect --format '{{.Id}}' "$ACCESS_IMAGE")
           scripts/check-release-image --cloud
-          docker image inspect --format 'Cloud candidate image ID {{.Id}}' "$ACCESS_IMAGE"
           scripts/run-protocol-gate --cloud-image "$fixture" "$caddy"
           scripts/run-protocol-gate --cloud-restore "$fixture" "$caddy"
+          test "$(docker image inspect --format '{{.Id}}' "$ACCESS_IMAGE")" = "$candidate_id"
+          candidate="$RUNNER_TEMP/access-cloud-candidate"
+          scripts/export-cloud-candidate "$candidate_id" "$candidate"
+          (
+              cd "$candidate"
+              shasum -a 256 -c SHA256SUMS
+              docker image load --input access-image.tar.gz | grep -Fx "Loaded image ID: $candidate_id"
+              cat candidate.json >> "$GITHUB_STEP_SUMMARY"
+          )
+      - name: Make the tested candidate available for staging
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: access-cloud-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/access-cloud-candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
