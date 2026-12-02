@@ -1,0 +1,33 @@
+# Qualify the Cloud Access pilot
+
+Use the paired gate and a private staging deployment to collect evidence for the release decision. The Sotto release owner approves the pilot. The Cloud operator applies the approved admission list, and a current owner of each admitted organisation confirms its opt-in.
+
+## Identify the candidate pair
+
+Take the Sotto source revision and canonical contract from [the Cloud pin](../contracts/sotto/cloud/revision). This revision includes the Cloud pilot entry. Take the Access source revision from the same CI run that builds the image and runs the protocol tests. The image smoke test checks that the packaged JAR matches the build. Record the registry digest of each image actually deployed for hosted qualification. [Sotto pilot entry](https://github.com/getsotto/sotto/pull/940)
+
+Use the [base Compose file](../deploy/compose.yaml), [Cloud overlay](../deploy/cloud.compose.yaml) and [backup lifecycle rule](../deploy/cloud-backup-lifecycle.json) from that Access revision. Record the configuration revisions, effective history duration, bucket lifecycle and admission list in the private evidence record. Keep the list empty at initial startup and use disposable organisations for the rehearsal. [Managed pilot operations](cloud-pilot-operations.md)
+
+## Run the acceptance matrix
+
+Run the default Maven verification, the Cloud eligibility gate and the Cloud restore gate from a clean Access checkout. CI runs these against disposable databases and the pinned Sotto issuer. Use the same candidate pair and checklist for hosted qualification. [Protocol gate commands](protocol-gate.md#cloud-request-policy)
+
+| Check | Expected evidence |
+| --- | --- |
+| Owner opt-in and member launch | Admission alone supplies no launch link. A current eligible owner completes the setup handoff, then a current member opens the organisation's Access connection page. With identical roles, the second admitted organisation stays disconnected at its owner's choice. |
+| Organisation and credential scope | The opted-out catalogue reveals no publications. A person who belongs only to that organisation cannot open another organisation's shared request link. Sotto rejects a bearer issued for the connected organisation when used against the other organisation. |
+| Requests, review and eligibility | A current member submits for themselves and can share the request link. A current admin reviews. In the export window both retain the history their role or relationship permits. Submission and review are blocked. Only the requester can withdraw. Beyond the window protected history and withdrawal are blocked. Unavailable eligibility hides request data. |
+| Grant observation and outages | While Access is stopped, issue grants in Sotto against one approved and one pending request. Confirm the recipient can read the issued grants. After Access restarts, the first becomes **Fulfilled** with its approval intact. The second becomes **Access already granted**. An outage of Sotto hides protected history and the same Access session can read it after Sotto returns. |
+| Pause and revocation | Clear admission and verify that the launch route and protected history are unavailable. Reapply admission and verify that the launch route returns. Stop Access and test that Sotto refuses disconnection by an admin. A current owner whose export window has ended can disconnect while Access is down. Verify the prior credential is refused and Sotto reports the connection as disconnected. |
+| Retention and deletion | The fixed 90 day window expires closed history in connected and disconnected organisations. Recover a dump taken before an authoritative permanent deletion. Verify the deleted organisation is purged, a disconnected organisation loses its archived credential, a verified survivor drops expired history, and an unverified survivor stays guarded. [Guarded restore gate](protocol-gate.md#backup-restore) |
+| Snapshot storage | Confirm the dedicated bucket applies the deletion rule and has soft delete, versioning and holds disabled. Verify the daily inventory and removal procedure keeps dumps within 30 days. Exercise download by object generation and rejection of an expired dump through the Cloud restore command. Record the actual bucket settings and expiry evidence separately from the automated restore guard results. [Backup operations](cloud-pilot-operations.md#keep-backups-within-the-recovery-window) |
+
+Cloud publication changes are disabled. The paired test provisions a disposable copy of an existing catalogue after the owner connects. For a hosted walkthrough, record the approved source of the test catalogue before running requests against it. [Cloud pilot policy](../README.md#cloud-pilot-policy)
+
+## Approve, pause and recover
+
+Record the outcome and evidence for each check with the candidate digests, testing environment, date, and any remaining gaps. Keep credentials, request reasons, archive paths and organisation identifiers out of public evidence. Report whether people discover requests through the queue and shared links, and record any missed reviews for the next product decision.
+
+Before first admission, the release owner reviews the hosted backup and recovery evidence and approves the organisation list. The operator verifies service health and starts with that list. Each organisation's owner chooses whether to connect. Record the owner and channel for communicating a pilot outage or pause.
+
+To pause, empty the admission list and recreate Sotto while retaining the pilot flag and issuer registration. Verify launch and protected history are unavailable and an owner can still disconnect. Stop the Access service for an Access incident or database cutover and keep its database and keyring for recovery. Sotto continues to own grants. After a restore, check authoritative purge receipts and the guard for each organisation before returning approved organisations to the admission list. [Pause and recovery procedure](cloud-pilot-operations.md)

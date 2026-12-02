@@ -212,9 +212,10 @@ git -C /tmp/sotto-protocol-gate checkout --detach "$(cat contracts/sotto/cloud/r
 scripts/run-protocol-gate --cloud /tmp/sotto-protocol-gate /tmp/sotto-fixture-caddy
 ```
 
-The test seeds two connected organisations with the normal self hosted setup
-handshake. It restarts the fixture issuer in Cloud mode to exercise the policy
-while pilot enrolment is pending. The member and reviewer keep their Access
-sessions while their coverage changes. The test checks the approval and
-withdrawal history, the export window, hidden data on an unavailable policy
-read and isolation between the two organisations.
+The paired Cloud gate exercises a real Cloud opt-in and gives the same
+people matching roles in an organisation that stays opted out. It checks read
+and action decisions in signed-in sessions, simulates outages of both
+services and verifies the two grant outcomes after Access restarts. It also
+clears and restores admission and verifies owner revocation while Access is
+offline. Run `--cloud-restore` against the same checkout for the recovery side
+of the matrix. [Cloud pilot qualification](cloud-pilot-qualification.md)
