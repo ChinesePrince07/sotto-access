@@ -236,6 +236,7 @@ scripts/check-release-image --cloud
 scripts/run-protocol-gate --cloud-image /tmp/sotto-protocol-gate /tmp/sotto-fixture-caddy
 ```
 
-Record the image ID from CI alongside the source revisions. Record the registry
+CI exports and reloads the same image after the Cloud checks. A manual run on
+`main` makes the archive available for the staging handoff. Record the registry
 digests from the actual deployment when completing hosted qualification.
-[Cloud pilot qualification](cloud-pilot-qualification.md)
+[Download the tested candidate](cloud-pilot-qualification.md#identify-the-candidate-pair)
