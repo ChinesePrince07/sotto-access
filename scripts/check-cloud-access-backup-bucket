@@ -13,7 +13,6 @@ BUCKET = re.compile(r"gs://([a-z0-9._-]+)")
 ARCHIVE = re.compile(r"access/(\d{8}T\d{6}Z)\.dump")
 LIFECYCLE = Path(__file__).resolve().parents[1] / "deploy/cloud-backup-lifecycle.json"
 INVENTORY_DEADLINE = timedelta(days=29)
-MAX_AGE = timedelta(days=30)
 
 
 def storage_json(*args):
@@ -64,19 +63,16 @@ def timestamp(value):
     return parsed
 
 
-def inventory(bucket, now, *, soft_deleted=False):
-    flags = ["--soft-deleted"] if soft_deleted else []
-    objects = storage_json("objects", "list", f"{bucket}/**", "--exhaustive", *flags)
+def verify_inventory(bucket, now):
+    objects = storage_json("objects", "list", f"{bucket}/**", "--exhaustive")
     if not isinstance(objects, list):
         raise ValueError("Cloud Storage did not return an object list")
-    overdue = held = invalid = soft_expiry = 0
+    overdue = held = invalid = 0
     for obj in objects:
         try:
             oldest, newest = archive_time(obj)
             if newest > now:
                 raise ValueError("archive timestamp is in the future")
-            if soft_deleted and timestamp(obj["hardDeleteTime"]) > oldest + MAX_AGE:
-                soft_expiry += 1
         except (ValueError, KeyError, TypeError, AttributeError):
             invalid += 1
             continue
@@ -84,12 +80,10 @@ def inventory(bucket, now, *, soft_deleted=False):
             overdue += 1
         if obj.get("eventBasedHold") or obj.get("temporaryHold") or obj.get("retention"):
             held += 1
-    kind = "Soft-deleted" if soft_deleted else "Live and noncurrent"
-    print(f"{kind} generations: {len(objects)}")
-    if overdue or held or invalid or soft_expiry:
-        return (f"{kind} generations need attention. Overdue: {overdue}. Held or retained: {held}. "
-                f"Unrecognised or incomplete: {invalid}. Deferred beyond 30 days: {soft_expiry}.")
-    return None
+    print(f"Live and noncurrent generations: {len(objects)}")
+    if overdue or held or invalid:
+        raise ValueError(f"Backup generations need attention. Overdue: {overdue}. Held or retained: {held}. "
+                         f"Unrecognised or incomplete: {invalid}.")
 
 
 def check(bucket):
@@ -100,12 +94,8 @@ def check(bucket):
     verify_policy(metadata, match[1])
     print("Cloud backup bucket policy passed")
 
-    now = datetime.now(timezone.utc)
-    errors = [inventory(bucket, now), inventory(bucket, now, soft_deleted=True)]
-    failures = [error for error in errors if error]
-    if failures:
-        raise ValueError("\n".join(failures))
-    print("Cloud backup inventory passed")
+    verify_inventory(bucket, datetime.now(timezone.utc))
+    print("Live and noncurrent backup inventory passed")
 
 
 if __name__ == "__main__":

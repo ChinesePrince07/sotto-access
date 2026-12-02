@@ -60,15 +60,15 @@ class CloudBackupBucketTest(unittest.TestCase):
             verify_policy(POLICY, "another")
 
     @patch("subprocess.check_output")
-    def test_checks_both_inventories_without_listing_object_names(self, command):
-        command.side_effect = [json.dumps(i) for i in [POLICY, [], []]]
+    def test_checks_inventory_with_soft_delete_disabled(self, command):
+        command.side_effect = [json.dumps(i) for i in [POLICY, []]]
         with redirect_stdout(StringIO()) as output:
             CHECKER["check"](BUCKET)
-        self.assertIn("Cloud backup inventory passed", output.getvalue())
+        self.assertIn("Live and noncurrent backup inventory passed", output.getvalue())
         argv = [call.args[0] for call in command.call_args_list]
         self.assertEqual(argv[0], ["gcloud", "storage", "buckets", "describe", BUCKET, "--raw", "--format=json"])
         self.assertEqual(argv[1], ["gcloud", "storage", "objects", "list", f"{BUCKET}/**", "--exhaustive", "--raw", "--format=json"])
-        self.assertEqual(argv[2], [*argv[1][:-2], "--soft-deleted", "--raw", "--format=json"])
+        self.assertEqual(len(argv), 2)
 
     @patch("subprocess.check_output")
     def test_flags_overdue_held_and_unrecognised_archives(self, command):
@@ -78,20 +78,11 @@ class CloudBackupBucketTest(unittest.TestCase):
             archive(timedelta(days=2), temporaryHold=True),
             {"name": "private-unexpected-object"},
         ])
-        with redirect_stdout(StringIO()) as output:
-            result = CHECKER["inventory"](BUCKET, NOW)
-        self.assertIn("Overdue: 1. Held or retained: 1. Unrecognised or incomplete: 1", result)
-        self.assertNotIn("private-unexpected-object", result + output.getvalue())
-
-    @patch("subprocess.check_output")
-    def test_flags_soft_deleted_archives_past_the_expiry_limit(self, command):
-        command.return_value = json.dumps([
-            archive(timedelta(days=27), hardDeleteTime=(NOW + timedelta(days=3)).isoformat()),
-            archive(timedelta(days=27), hardDeleteTime=(NOW + timedelta(days=4)).isoformat()),
-        ])
-        with redirect_stdout(StringIO()):
-            result = CHECKER["inventory"](BUCKET, NOW, soft_deleted=True)
-        self.assertIn("Deferred beyond 30 days: 1", result)
+        with redirect_stdout(StringIO()) as output, self.assertRaisesRegex(
+            ValueError, "Overdue: 1. Held or retained: 1. Unrecognised or incomplete: 1"
+        ) as error:
+            CHECKER["verify_inventory"](BUCKET, NOW)
+        self.assertNotIn("private-unexpected-object", str(error.exception) + output.getvalue())
 
 
 if __name__ == "__main__":
