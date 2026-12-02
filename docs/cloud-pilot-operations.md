@@ -23,10 +23,10 @@ Use a new private Google Cloud Storage bucket dedicated to Access PostgreSQL dum
 gcloud storage buckets update "$bucket" --lifecycle-file=deploy/cloud-backup-lifecycle.json \
   --clear-soft-delete --no-versioning --no-default-event-based-hold \
   --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets describe "$bucket"
+scripts/check-cloud-access-backup-bucket "$bucket"
 ```
 
-Verify the effective bucket settings before the first upload. The lifecycle rule makes objects eligible for deletion at 28 days after upload. The bucket operator checks a daily inventory against the UTC dump timestamp and removes any remaining generations by 29 days from dump creation. Escalate an overdue generation or failed deletion on the same day. Inspect soft deleted and versioned inventories when qualifying the dedicated bucket, since changing a policy can leave earlier copies behind. The restore command independently rejects dumps aged 30 days or more. [Cloud Storage lifecycle](https://cloud.google.com/storage/docs/lifecycle) · [Soft delete](https://cloud.google.com/storage/docs/soft-delete)
+Run the read-only check before the first upload and during daily inventory review. It compares effective bucket settings with the checked-in lifecycle rule and counts live, noncurrent and soft-deleted generations. It fails on objects aged 29 days or more, holds, and soft-deleted copies whose scheduled hard deletion exceeds the 30 day window. The lifecycle rule makes objects eligible for deletion at 28 days after upload. Remove remaining generations by 29 days from dump creation where the provider allows it and escalate overdue copies or failed deletions on the same day. Record the aggregate result and keep object names in the private inventory. The restore command independently rejects dumps aged 30 days or more. [Cloud Storage lifecycle](https://cloud.google.com/storage/docs/lifecycle) · [Soft delete](https://cloud.google.com/storage/docs/soft-delete)
 
 Run the backup under the deployment secret runner using a private scratch directory on encrypted storage. The object name records the start of the dump in UTC. Upload each successfully generated dump with a create-only generation precondition.
 
