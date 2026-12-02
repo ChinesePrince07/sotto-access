@@ -6,6 +6,31 @@ Use the paired gate and a private staging deployment to collect evidence for the
 
 Take the Sotto source revision and canonical contract from [the Cloud pin](../contracts/sotto/cloud/revision). This revision includes the Cloud pilot entry. Take the Access source revision from the same CI run that builds the image and runs the protocol tests. The managed Compose smoke test checks that the packaged JAR matches the build and verifies the effective Cloud configuration. The paired image gate runs that same image through Cloud opt-in, export and expiry. Record the registry digest of each image actually deployed for hosted qualification. [Sotto pilot entry](https://github.com/getsotto/sotto/pull/940)
 
+To hand the tested Access image to a staging operator, dispatch CI on `main` and wait for both jobs to pass. Download the artifact for that run and attempt. The artifact contains the compressed Docker image, the checksums and a manifest with the Access commit, Sotto pin, contract checksum, image ID and platform. GitHub retains it for seven days. [Candidate CI workflow](../.github/workflows/ci.yml)
+
+```sh
+gh workflow run ci.yml -R getsotto/sotto-access --ref main
+```
+
+Set `run_id` to the ID of the dispatch you started. Wait for it to pass before
+downloading and loading the image.
+
+```sh
+(
+  set -e
+  gh run watch "$run_id" -R getsotto/sotto-access --exit-status
+  attempt=$(gh run view "$run_id" -R getsotto/sotto-access --json attempt --jq .attempt)
+  gh run download "$run_id" -R getsotto/sotto-access \
+    --name "access-cloud-candidate-$run_id-$attempt" --dir access-cloud-candidate
+  cd access-cloud-candidate
+  shasum -a 256 -c SHA256SUMS
+  docker image load --input access-image.tar.gz
+  cat candidate.json
+)
+```
+
+Confirm the target matches the platform in the manifest and use the recorded Access commit when taking the deployment files. The CI runner builds one native Linux image and verifies the ID reported after reloading the archive. If the private deployment uses a registry, copy the loaded image to the staging registry and record its registry digest separately.
+
 Use the [base Compose file](../deploy/compose.yaml), [Cloud overlay](../deploy/cloud.compose.yaml) and [backup lifecycle rule](../deploy/cloud-backup-lifecycle.json) from that Access revision. Record the configuration revisions, effective history duration, bucket lifecycle and admission list in the private evidence record. Keep the list empty at initial startup and use disposable organisations for the rehearsal. [Managed pilot operations](cloud-pilot-operations.md)
 
 ## Run the acceptance matrix
