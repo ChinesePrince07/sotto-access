@@ -3,9 +3,7 @@ package uk.co.getsotto.protocolgate;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.util.List;
 
@@ -14,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 import uk.co.getsotto.access.sotto.SottoClient;
@@ -27,11 +24,8 @@ import static uk.co.getsotto.protocolgate.ConnectedFixture.*;
 class CloudEligibilityIT {
     @Test
     void qualifiesTheOptInWorkflowAcrossCoverageChangesAndOutages(@TempDir Path temp) throws Exception {
-        Path fixture = Path.of(System.getProperty("sotto.protocol.cloud-fixture"));
-        URI database = URI.create(Files.readString(fixture.resolve("cloud-db")));
-        String[] auth = database.getUserInfo().split(":", 2);
-        var upstream = new JdbcTemplate(new DriverManagerDataSource(
-                "jdbc:postgresql://" + database.getHost() + ":" + database.getPort() + database.getPath(), auth[0], auth[1]));
+        var issuer = CloudIssuerFixture.load();
+        var upstream = issuer.database();
 
         try (var pg = postgres(); var api = FIXTURE.httpClient()) {
             pg.start();
@@ -59,14 +53,10 @@ class CloudEligibilityIT {
 
             var keys = keyring(temp);
             for (Owner person : List.of(owner, reviewer, member, outsider)) {
-                seedCoverage(upstream, person.identity().userId());
+                issuer.seedPaid(person.identity().userId());
             }
-            setPilotOrganisations(fixture, org + "," + otherOrg);
-            await().ignoreExceptions().atMost(Duration.ofSeconds(45)).until(() -> {
-                var result = request(api, SOTTO.resolve("/server/info"), null);
-                return result.statusCode() == 200
-                        && ProtocolFixture.JSON.readTree(result.body()).path("deployment_mode").asString("").equals("cloud");
-            });
+            issuer.configure(org + "," + otherOrg);
+            issuer.awaitCloud(api);
 
             URI entry = SOTTO.resolve(API + org + "/entry");
             URI otherEntry = SOTTO.resolve(API + otherOrg + "/entry");
@@ -109,17 +99,17 @@ class CloudEligibilityIT {
                 assertThat(action(reviewerWeb, grantRequest, reviewerToken, "approve").statusCode()).isEqualTo(303);
                 assertThat(request(memberWeb, grantRequest, null).body()).contains("<dd>Approved</dd>");
 
-                setPilotOrganisations(fixture, "@offline");
+                issuer.configure("@offline");
                 await().atMost(Duration.ofSeconds(30)).until(() -> request(api, SOTTO.resolve("/server/info"), null)
                         .statusCode() == 502);
                 var unreachable = request(memberWeb, approved, null);
                 assertThat(unreachable.statusCode()).isEqualTo(503);
                 assertThat(unreachable.body()).doesNotContain("private handover", "Payments");
-                setPilotOrganisations(fixture, org + "," + otherOrg);
+                issuer.configure(org + "," + otherOrg);
                 await().atMost(Duration.ofSeconds(45)).until(() -> request(api, entry, member.cookie()).statusCode() == 200);
                 assertThat(request(memberWeb, approved, null).body()).contains("private handover");
 
-                for (Owner person : List.of(reviewer, member)) setCoverageEnd(upstream, person.identity().userId(), 1);
+                for (Owner person : List.of(reviewer, member)) issuer.setCoverageEnd(person.identity().userId(), 1);
                 var exportView = request(memberWeb, approved, null);
                 assertThat(exportView.statusCode()).isEqualTo(200);
                 assertThat(exportView.body()).contains("private handover", "Withdraw request");
@@ -134,7 +124,7 @@ class CloudEligibilityIT {
                 assertThat(action(memberWeb, approved, memberToken, "withdraw").statusCode()).isEqualTo(303);
                 assertThat(request(memberWeb, approved, null).body()).contains("<strong>Approved</strong>", "<strong>Withdrawn</strong>");
 
-                setCoverageEnd(upstream, member.identity().userId(), 31);
+                issuer.setCoverageEnd(member.identity().userId(), 31);
                 var expired = request(memberWeb, approved, null);
                 assertThat(expired.statusCode()).isEqualTo(403);
                 assertThat(expired.body()).doesNotContain("private handover", "Payments", "Withdrawn");
@@ -152,7 +142,7 @@ class CloudEligibilityIT {
                 assertThat(request(reviewerWeb, queue, null).statusCode()).isEqualTo(503);
                 assertThat(action(reviewerWeb, pending, reviewerToken, "approve").statusCode()).isEqualTo(503);
 
-                setPilotOrganisations(fixture, "");
+                issuer.configure("");
                 var lifecycle = app.getBean(ConnectionApi.class);
                 await().ignoreExceptions().atMost(Duration.ofSeconds(45)).until(() -> {
                     if (request(api, entry, member.cookie()).statusCode() != 404) return false;
@@ -160,12 +150,12 @@ class CloudEligibilityIT {
                     return paused.statusCode() == 503 && lifecycle.lifecycle(org) == ConnectionApi.Lifecycle.CONNECTED
                             && !paused.body().contains("private handover") && !paused.body().contains("Payments");
                 });
-                setPilotOrganisations(fixture, org + "," + otherOrg);
+                issuer.configure(org + "," + otherOrg);
                 await().atMost(Duration.ofSeconds(45)).until(() -> request(api, entry, member.cookie()).statusCode() == 200);
             }
 
             assertThatThrownBy(() -> request(api, SETUP, null)).isInstanceOf(ConnectException.class);
-            setCoverageEnd(upstream, member.identity().userId(), -1);
+            issuer.setCoverageEnd(member.identity().userId(), -1);
             for (String target : List.of(grantEnvironment, second)) {
                 call(api, SOTTO.resolve("/environments/" + target + "/grants"), "POST", owner.cookie(),
                         "{\"user_id\":\"" + member.identity().userId() + "\",\"enc_vault_key\":\"AQID\"}", 200);
@@ -195,7 +185,7 @@ class CloudEligibilityIT {
                 assertUnauthenticated(() -> connections.membership(otherOrg, active.token(), member.identity().userId()));
             }
 
-            setCoverageEnd(upstream, owner.identity().userId(), 31);
+            issuer.setCoverageEnd(owner.identity().userId(), 31);
             URI disconnect = SOTTO.resolve(API + org + "/connection");
             call(api, disconnect, "DELETE", reviewer.cookie(), null, 403);
             assertLaunch(api, member, org, entry);
@@ -237,31 +227,4 @@ class CloudEligibilityIT {
                 failure -> assertThat(failure.kind()).isEqualTo(SottoClient.Kind.UNAUTHENTICATED));
     }
 
-    private static void setPilotOrganisations(Path fixture, String organisations) throws Exception {
-        Path update = Files.writeString(fixture.resolve("next-admission"), organisations);
-        Files.move(update, fixture.resolve("cloud-requested"), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    }
-
-    private static void seedCoverage(JdbcTemplate db, String user) {
-        db.update("""
-                INSERT INTO cloud_coverage_revisions
-                    (beneficiary_id, revision, operation_id, evidence_reference, status, fact_count)
-                VALUES (?, 1, 'fixture', 'fixture', 'complete', 1)
-                """, user);
-        db.update("INSERT INTO cloud_coverage_heads (beneficiary_id, current_revision) VALUES (?, 1)", user);
-        db.update("""
-                INSERT INTO cloud_coverage_revision_facts
-                    (beneficiary_id, revision, coverage_id, source_id, starts_at, paid_until)
-                VALUES (?, 1, 'fixture', 'fixture', extract(epoch FROM now() - interval '100 days')::bigint,
-                        extract(epoch FROM now() + interval '1 day')::bigint)
-                """, user);
-    }
-
-    private static void setCoverageEnd(JdbcTemplate db, String user, int daysAgo) {
-        db.update("""
-                UPDATE cloud_coverage_revision_facts
-                SET paid_until = extract(epoch FROM now() - (? * interval '1 day'))::bigint
-                WHERE beneficiary_id = ?
-                """, daysAgo, user);
-    }
 }
