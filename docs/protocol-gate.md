@@ -219,3 +219,23 @@ services and verifies the two grant outcomes after Access restarts. It also
 clears and restores admission and verifies owner revocation while Access is
 offline. Run `--cloud-restore` against the same checkout for the recovery side
 of the matrix. [Cloud pilot qualification](cloud-pilot-qualification.md)
+
+## Packaged Cloud candidate
+
+Run this gate with the Cloud revision and Caddy checkout used above. The smoke
+check starts the managed Compose profile with disposable database settings and
+checks the packaged JAR, runtime user and effective Cloud settings. The paired
+check starts the same image behind Caddy with a real Sotto Cloud fixture and
+verifies opt-in and the export and expiry boundaries through the browser.
+
+```sh
+./mvnw --batch-mode --no-transfer-progress -DskipTests package
+export ACCESS_IMAGE=sotto-access:cloud-candidate
+docker build --tag "$ACCESS_IMAGE" .
+scripts/check-release-image --cloud
+scripts/run-protocol-gate --cloud-image /tmp/sotto-protocol-gate /tmp/sotto-fixture-caddy
+```
+
+Record the image ID from CI alongside the source revisions. Record the registry
+digests from the actual deployment when completing hosted qualification.
+[Cloud pilot qualification](cloud-pilot-qualification.md)

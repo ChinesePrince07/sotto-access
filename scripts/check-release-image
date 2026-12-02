@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if (( $# > 1 )) || [[ -n ${1:-} && $1 != --cloud ]]; then
+    printf 'Usage: %s [--cloud]\n' "$0" >&2
+    exit 2
+fi
+
 root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 : "${ACCESS_IMAGE:?set ACCESS_IMAGE to the local image under test}"
@@ -22,7 +27,15 @@ services:
     ports:
       - "127.0.0.1::8080"
 YAML
-compose=(docker compose --project-name "$ACCESS_EDGE_NETWORK" -f deploy/compose.yaml -f "$scratch/override.yaml")
+compose=(docker compose --project-name "$ACCESS_EDGE_NETWORK" -f deploy/compose.yaml)
+if [[ ${1:-} == --cloud ]]; then
+    export COMPOSE_PROFILES=
+    compose+=(-f deploy/cloud.compose.yaml -f "$scratch/override.yaml")
+    test "$("${compose[@]}" config --services)" = postgres
+    compose+=(--profile pilot)
+else
+    compose+=(-f "$scratch/override.yaml")
+fi
 cleanup() {
     "${compose[@]}" down --volumes >/dev/null
     docker network rm "$ACCESS_EDGE_NETWORK" >/dev/null
@@ -41,6 +54,10 @@ curl -fsS "http://$port/" > "$scratch/home.html"
 grep -Fq '<h1>Sotto Access</h1>' "$scratch/home.html"
 curl -fsS "http://$port/css/access.css" >/dev/null
 test "$("${compose[@]}" exec -T access id -u)" = 10001
+if [[ ${1:-} == --cloud ]]; then
+    test "$("${compose[@]}" exec -T access printenv ACCESS_CLOUD_POLICY_ENABLED)" = true
+    test "$("${compose[@]}" exec -T access printenv ACCESS_HISTORY_RETENTION)" = 90d
+fi
 "${compose[@]}" cp access:/opt/sotto-access/app.jar "$scratch/app.jar"
 archives=(target/sotto-access-*.jar)
 test "${#archives[@]}" -eq 1
