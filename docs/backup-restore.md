@@ -38,7 +38,7 @@ Use a current authoritative Sotto issuer. If Sotto also needs recovery, complete
    PGUSER=sotto_access PGDATABASE=recovered scripts/restore-access-backup "$archive"
    ```
 
-   The script imports the schema contents and marks every restored organisation in one transaction. The archive must include the organisation table introduced in migration 2. An archive or SQL error rolls back the import. Keep Access offline on error and retry from a verified archive. An ordinary `pg_restore` by itself omits this step. Before starting Access the first count below must be zero.
+   The script checks that the `access` schema exists and is empty before applying the archive. It imports the schema contents and marks every restored organisation in the same transaction. The archive must include the organisation table introduced in migration 2. An archive or SQL error rolls back the import. Keep Access offline on error and retry from a verified archive. An ordinary `pg_restore` by itself omits this step. Before starting Access the first count below must be zero.
 
    ```sql
    SELECT count(*) FILTER (WHERE restore_check_at IS NULL) AS available,

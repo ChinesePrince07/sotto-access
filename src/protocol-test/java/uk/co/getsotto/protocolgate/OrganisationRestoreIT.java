@@ -58,14 +58,25 @@ class OrganisationRestoreIT {
             run(pg, "psql", "-X", "-U", "postgres", "-d", "recovered", "-c",
                     "REVOKE ALL ON DATABASE recovered FROM PUBLIC; GRANT CONNECT ON DATABASE recovered TO sotto_access; "
                     + "REVOKE ALL ON SCHEMA public FROM PUBLIC; CREATE SCHEMA access AUTHORIZATION sotto_access");
+            pg.copyFileToContainer(MountableFile.forHostPath("scripts/restore-access-backup", 0755), "/tmp/restore-access-backup");
+            var db = database(pg, "recovered");
+            // A schema with no tables can still contain an object that should stay outside the import.
+            db.execute("CREATE DOMAIN access.recovery_marker AS text");
+            var occupied = pg.execInContainer("env", "PGUSER=sotto_access", "PGDATABASE=recovered",
+                    "/tmp/restore-access-backup", "/tmp/access.dump");
+            assertThat(occupied.getExitCode()).isNotZero();
+            assertThat(occupied.getStderr()).contains("Use an empty access schema in the recovery database");
+            assertThat(db.queryForObject("""
+                    SELECT to_regtype('access.recovery_marker') IS NOT NULL
+                       AND to_regclass('access.organisation_connections') IS NULL
+                    """, Boolean.class)).isTrue();
+            db.execute("DROP DOMAIN access.recovery_marker");
             if (Boolean.getBoolean("sotto.protocol.cloud-restore")) {
                 CloudArchiveFixture.restore(pg, directory);
             } else {
-                pg.copyFileToContainer(MountableFile.forHostPath("scripts/restore-access-backup", 0755), "/tmp/restore-access-backup");
                 run(pg, "env", "PGUSER=sotto_access", "PGDATABASE=recovered", "/tmp/restore-access-backup", "/tmp/access.dump");
             }
 
-            var db = database(pg, "recovered");
             assertThat(db.queryForObject("SELECT count(*) FROM organisation_connections WHERE restore_check_at IS NOT NULL", Integer.class))
                     .isEqualTo(4);
             pg.copyFileToContainer(MountableFile.forHostPath("scripts/cloud-pilot-status.sql"), "/tmp/cloud-pilot-status.sql");

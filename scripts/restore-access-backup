@@ -9,7 +9,24 @@ fi
 # The only COMMIT is emitted after pg_restore has produced the whole archive.
 # psql rolls back on SQL errors or if the producer exits early.
 {
-    echo 'BEGIN;'
+    cat <<'SQL'
+BEGIN;
+DO $guard$
+DECLARE
+    target_schema oid := pg_catalog.to_regnamespace('access');
+BEGIN
+    IF target_schema IS NULL OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_depend
+        WHERE refclassid = 'pg_catalog.pg_namespace'::pg_catalog.regclass
+          AND refobjid = target_schema
+          -- Default privileges can be present in an otherwise empty schema.
+          AND deptype = 'n'
+    ) THEN
+        RAISE EXCEPTION 'Use an empty access schema in the recovery database';
+    END IF;
+END
+$guard$;
+SQL
     pg_restore --no-owner --no-acl --schema=access --strict-names --file=- -- "$1" || exit 1
     cat <<'SQL'
 ALTER TABLE access.organisation_connections ADD COLUMN IF NOT EXISTS restore_check_at timestamptz;
