@@ -66,7 +66,8 @@ class RequestReviewNavigationTest {
     void reviewerCanReachTheQueueBeforeAndAfterDeciding(String action, AccessRequests.Action decision, String state)
             throws Exception {
         var reviewer = signIn("reviewer");
-        when(requests.detail(reviewer, id)).thenReturn(detail("Pending", false), detail(state, false));
+        when(requests.detail(reviewer, id)).thenReturn(
+                detail("Payments", "Pending", false), detail("Payments", state, false));
         when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
         assertThat(page(history)).contains(queueLink());
@@ -100,10 +101,24 @@ class RequestReviewNavigationTest {
                 .containsPattern("<a href=\"/requests/" + otherId + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "Payments staging, Payments staging",
+            "Reporting & <Archive>, Reporting &amp; &lt;Archive&gt;"
+    })
+    void requestHistoryTitleUsesTheEnvironmentLabel(String label, String escapedLabel) throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.detail(reviewer, id)).thenReturn(detail(label, "Pending", false));
+
+        assertThat(page(history)).contains(
+                "<title>" + escapedLabel + " · Request history · Sotto Access</title>",
+                "<h1>" + escapedLabel + "</h1>");
+    }
+
     @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
-        when(requests.detail(requester, id)).thenReturn(detail("Pending", true));
+        when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
         when(requests.queue(requester, ORG, 1)).thenThrow(new AccessDeniedException("reviewer required"));
 
         assertThat(page(history)).doesNotContain("Review queue", QUEUE);
@@ -117,8 +132,8 @@ class RequestReviewNavigationTest {
         return identity;
     }
 
-    private static AccessRequests.Detail detail(String state, boolean mine) {
-        return new AccessRequests.Detail(new AccessRequests.Request("Payments", "requester", null, state),
+    private static AccessRequests.Detail detail(String label, String state, boolean mine) {
+        return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null)), mine, false,
                 ENVIRONMENT, URI.create("https://sotto.test/app/orgs/test-org/members"),
                 new Eligibility(true, true, true, true), ORG);
