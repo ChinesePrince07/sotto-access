@@ -24,12 +24,21 @@
         <a th:if="${page > 1}" th:href="@{/orgs/{org}/environments(org=${org},page=${page - 1})}">Previous page</a>
         <a th:if="${catalogue.hasNext}" th:href="@{/orgs/{org}/environments(org=${org},page=${page + 1})}">Next page</a>
     </nav>
-    <section th:if="${catalogue.canPublish}">
+    <section th:if="${catalogue.canPublish}"
+             th:with="invalidEnvironment=${invalidInput == 'ENVIRONMENT'},invalidLabel=${invalidInput == 'LABEL'}">
         <h2>Publish an environment</h2>
-        <p th:if="${problem}" role="alert" th:text="${problem}"></p>
+        <p id="publication-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
         <form method="post" th:action="@{/orgs/{org}/environments(org=${org})}" class="publication">
-            <label>Sotto environment ID <input name="environment" required maxlength="128" th:value="${enteredId}"></label>
-            <label>Member-visible label <input name="label" required th:value="${enteredLabel}" aria-describedby="label-help"></label>
+            <label>Sotto environment ID
+                <input name="environment" required maxlength="128" th:value="${enteredId}"
+                       th:aria-invalid="${invalidEnvironment ? 'true' : null}"
+                       th:aria-describedby="${invalidEnvironment ? 'publication-error' : null}">
+            </label>
+            <label>Member-visible label
+                <input name="label" required th:value="${enteredLabel}"
+                       th:aria-invalid="${invalidLabel ? 'true' : null}"
+                       th:aria-describedby="${invalidLabel ? 'publication-error label-help' : 'label-help'}">
+            </label>
             <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
             <button type="submit">Publish environment</button>
         </form>

@@ -46,6 +46,9 @@ class CatalogueController {
                 default -> problem.getMessage();
             };
             model.addAttribute("problem", message);
+            var input = problem instanceof EnvironmentCatalogue.InvalidInput invalid
+                    ? invalid.input : EnvironmentCatalogue.Input.ENVIRONMENT;
+            model.addAttribute("invalidInput", input.name());
             model.addAttribute("enteredId", environment);
             model.addAttribute("enteredLabel", label);
             response.setStatus(problem instanceof EnvironmentCatalogue.AlreadyPublished ? 409 : 400);
