@@ -24,12 +24,14 @@
         <p>An organisation owner or admin can invite a teammate or appoint an existing member as an admin.
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
-    <form th:if="${page.canSubmit()}" method="post" class="publication"
+    <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null}" method="post" class="publication"
           th:action="@{/orgs/{org}/environments/{environment}/requests(org=${org},environment=${environment})}">
         <label for="reason">Reason for requesting access (optional)</label>
         <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
-        <p th:if="${page.problem}" role="alert" th:text="${page.problem}"></p>
-        <textarea id="reason" name="reason" rows="3" aria-describedby="reason-help" th:text="${reason}"></textarea>
+        <p id="reason-error" th:if="${hasReasonError}" role="alert" th:text="${page.problem}"></p>
+        <textarea id="reason" name="reason" rows="3"
+                  th:aria-describedby="${hasReasonError ? 'reason-error reason-help' : 'reason-help'}"
+                  th:aria-invalid="${hasReasonError ? 'true' : null}" th:text="${reason}"></textarea>
         <button type="submit">Request access for myself</button>
     </form>
     <p>Share this page’s address with a member of your organisation.</p>

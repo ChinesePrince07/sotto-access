@@ -35,6 +35,7 @@ class RequestReviewNavigationTest {
     private static final String ORG = "test-org";
     private static final String QUEUE = "/orgs/" + ORG + "/reviews";
     private static final URI ENVIRONMENT = URI.create("https://sotto.test/app/orgs/test-org/environments/env");
+    private static final URI MEMBERS = URI.create("https://sotto.test/app/orgs/test-org/members");
     private final UUID id = UUID.randomUUID();
     private final String history = "/requests/" + id;
     private final AccessRequests requests = mock(AccessRequests.class);
@@ -116,6 +117,30 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void requestReasonExposesOnlyCurrentValidationFeedback() throws Exception {
+        var requester = signIn("requester");
+        var path = "/orgs/" + ORG + "/environments/env";
+        var reason = "a".repeat(501);
+        var error = "Use up to 500 characters of plain text for the reason.";
+        when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
+        when(requests.submit(requester, ORG, "env", reason)).thenReturn(requestableEnvironment(error));
+
+        assertThat(page(path))
+                .contains("<small id=\"reason-help\">")
+                .containsPattern("<textarea[^>]*aria-describedby=\"reason-help\"[^>]*>")
+                .doesNotContain("aria-invalid=", "id=\"reason-error\"");
+
+        var rejected = mvc.perform(post(path + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", reason))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(rejected)
+                .contains("<p id=\"reason-error\" role=\"alert\">" + error + "</p>", "<small id=\"reason-help\">")
+                .containsPattern("<textarea[^>]*aria-describedby=\"reason-error reason-help\""
+                        + "[^>]*aria-invalid=\"true\"[^>]*>" + reason + "</textarea>");
+    }
+
+    @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
         when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
@@ -132,11 +157,14 @@ class RequestReviewNavigationTest {
         return identity;
     }
 
+    private static AccessRequests.Page requestableEnvironment(String problem) {
+        return new AccessRequests.Page("Payments", null, false, true, ENVIRONMENT, MEMBERS, problem, true);
+    }
+
     private static AccessRequests.Detail detail(String label, String state, boolean mine) {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null)), mine, false,
-                ENVIRONMENT, URI.create("https://sotto.test/app/orgs/test-org/members"),
-                new Eligibility(true, true, true, true), ORG);
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG);
     }
 
     private String page(String path) throws Exception {
