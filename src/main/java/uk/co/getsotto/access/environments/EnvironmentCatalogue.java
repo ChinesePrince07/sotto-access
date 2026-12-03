@@ -32,13 +32,20 @@ public class EnvironmentCatalogue {
     public record Page(List<Environment> entries, boolean canPublish, boolean hasNext, boolean reviewer) {}
     static final class Missing extends RuntimeException {}
     static final class AlreadyPublished extends RuntimeException {}
+    enum Input { PAGE, ENVIRONMENT, LABEL }
+
     static final class InvalidInput extends RuntimeException {
-        InvalidInput(String message) { super(message); }
+        final Input input;
+
+        InvalidInput(Input input, String message) {
+            super(message);
+            this.input = input;
+        }
     }
 
     Page list(SottoIdentity actor, String org, int page) throws Failure {
         Member member = connections.requireMember(org, actor);
-        if (page < 1) throw new InvalidInput("Choose a valid catalogue page.");
+        if (page < 1) throw new InvalidInput(Input.PAGE, "Choose a valid catalogue page.");
         var rows = db.query("""
                 SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
@@ -61,7 +68,9 @@ public class EnvironmentCatalogue {
         if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
-        if (!ConnectionApi.identifier(environment)) throw new InvalidInput("Enter a valid Sotto environment ID.");
+        if (!ConnectionApi.identifier(environment)) {
+            throw new InvalidInput(Input.ENVIRONMENT, "Enter a valid Sotto environment ID.");
+        }
         String label = validateLabel(suppliedLabel);
         if (!member.scope().ownsEnvironment(environment)) throw new Missing();
 
@@ -96,7 +105,7 @@ public class EnvironmentCatalogue {
         if (label.isEmpty() || label.codePoints().allMatch(Character::isSpaceChar)
                 || label.codePointCount(0, label.length()) > 120
                 || supplied.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
-            throw new InvalidInput("Enter a display label of 1 to 120 characters on one line.");
+            throw new InvalidInput(Input.LABEL, "Enter a display label of 1 to 120 characters on one line.");
         }
         return label;
     }
