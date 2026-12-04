@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -33,10 +34,11 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-class PublicationValidationViewTest {
+class CatalogueViewTest {
     private static final String ORG = "test-org";
     private static final String CATALOGUE = "/orgs/" + ORG + "/environments";
     private final SottoIdentity owner = new SottoIdentity("https://sotto.test/integrations/access/oidc", "owner");
+    private EnvironmentCatalogue catalogue;
     private MockMvc mvc;
 
     @BeforeEach
@@ -46,7 +48,7 @@ class PublicationValidationViewTest {
         when(membership.role()).thenReturn(ConnectionApi.Role.OWNER);
         when(connections.requireMember(ORG, owner))
                 .thenReturn(new OrganisationConnections.Member(owner.issuer(), ORG, null, membership));
-        var catalogue = spy(new EnvironmentCatalogue(connections, null, null));
+        catalogue = spy(new EnvironmentCatalogue(connections, null, null));
         doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 1);
         doThrow(new EnvironmentCatalogue.AlreadyPublished()).when(catalogue).publish(owner, ORG, "published", "Payments");
         SecurityContextHolder.getContext().setAuthentication(
@@ -69,6 +71,30 @@ class PublicationValidationViewTest {
     @AfterEach
     void clearIdentity() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void singlePageCatalogueSkipsPagination() throws Exception {
+        var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).doesNotContain("aria-label=\"Catalogue pages\"", "<span>Page 1</span>");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void showsTheCurrentCataloguePageIncludingOnTheLastPage(boolean hasNext) throws Exception {
+        var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, hasNext, true)).when(catalogue).list(owner, ORG, 2);
+        var html = mvc.perform(get(CATALOGUE).param("page", "2"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).containsSubsequence("<nav aria-label=\"Catalogue pages\">",
+                "href=\"" + CATALOGUE + "?page=1\">Previous page</a>", "<span>Page 2</span>", "</nav>");
+        if (hasNext) {
+            assertThat(html).contains("href=\"" + CATALOGUE + "?page=3\">Next page</a>");
+        } else {
+            assertThat(html).doesNotContain("Next page");
+        }
     }
 
     @Test

@@ -22,6 +22,7 @@
     </ul>
     <nav th:if="${page > 1 or catalogue.hasNext}" aria-label="Catalogue pages">
         <a th:if="${page > 1}" th:href="@{/orgs/{org}/environments(org=${org},page=${page - 1})}">Previous page</a>
+        <span th:text="|Page ${page}|"></span>
         <a th:if="${catalogue.hasNext}" th:href="@{/orgs/{org}/environments(org=${org},page=${page + 1})}">Next page</a>
     </nav>
     <section th:if="${catalogue.canPublish}"
