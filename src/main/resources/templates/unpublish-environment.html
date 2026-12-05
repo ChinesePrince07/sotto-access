@@ -15,7 +15,7 @@
         <dt>Approved requests</dt><dd th:text="${preview.approved}"></dd>
     </dl>
     <p>Requesters can still read their history. Existing Sotto grants stay in place.</p>
-    <form method="post" th:action="@{/orgs/{org}/environments/{env}/unpublish(org=${org},env=${environment})}">
+    <form method="post" th:action="@{/orgs/{org}/environments/{env}/unpublish(org=${org},env=${environment},page=${page})}">
         <input type="hidden" name="version" th:value="${preview.version}">
         <button type="submit">Confirm unpublication</button>
         <a th:href="@{/orgs/{org}/environments(org=${org},page=${page})}">Cancel</a>
