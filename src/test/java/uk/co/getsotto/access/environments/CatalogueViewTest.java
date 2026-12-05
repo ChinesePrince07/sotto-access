@@ -22,6 +22,7 @@ import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,6 +72,27 @@ class CatalogueViewTest {
     @AfterEach
     void clearIdentity() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void anUnavailableCatalogueOffersToRetryTheRead() throws Exception {
+        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2);
+
+        var html = mvc.perform(get(CATALOGUE + "?page=2"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+    }
+
+    @Test
+    void anUnavailablePublicationKeepsTheHomeLink() throws Exception {
+        doThrow(new MetadataUnavailable()).when(catalogue).publish(owner, ORG, "staging", "Staging");
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "staging").param("label", "Staging"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("Sotto Access home").doesNotContain("Retry this page");
     }
 
     @Test

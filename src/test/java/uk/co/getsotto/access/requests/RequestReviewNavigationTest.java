@@ -22,9 +22,11 @@ import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -104,6 +106,29 @@ class RequestReviewNavigationTest {
         }
         assertThat(page(queuePath)).contains("<h1>Review queue</h1>");
         verify(requests).queue(reviewer, ORG, queuePage);
+    }
+
+    @Test
+    void anUnavailableRequestOffersToRetryTheRead() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.detail(reviewer, id)).thenThrow(new MetadataUnavailable());
+
+        var html = mvc.perform(get(history + "?page=2"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+    }
+
+    @Test
+    void anUnavailableReviewActionKeepsTheHomeLink() throws Exception {
+        var reviewer = signIn("reviewer");
+        doThrow(new MetadataUnavailable()).when(requests).act(reviewer, id, AccessRequests.Action.APPROVE);
+
+        var html = mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("Sotto Access home").doesNotContain("Retry this page");
     }
 
     @Test

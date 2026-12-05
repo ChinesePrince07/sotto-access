@@ -1,6 +1,7 @@
 package uk.co.getsotto.access.requests;
 
 import java.util.UUID;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
@@ -120,7 +121,8 @@ class RequestController {
     }
 
     @ExceptionHandler(MetadataUnavailable.class)
-    String unavailable(HttpServletResponse response, Model model) {
+    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
+        model.addAttribute("retryRead", "GET".equals(request.getMethod()));
         return message(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
     }
 

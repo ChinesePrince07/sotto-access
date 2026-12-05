@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.environments;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.security.access.AccessDeniedException;
@@ -61,7 +62,8 @@ class CatalogueController {
     }
 
     @ExceptionHandler({Failure.class, MetadataUnavailable.class})
-    String unavailable(HttpServletResponse response, Model model) {
+    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
+        model.addAttribute("retryRead", "GET".equals(request.getMethod()));
         return error(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
     }
 
