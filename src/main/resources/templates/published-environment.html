@@ -36,10 +36,11 @@
         <button type="submit">Request access for myself</button>
     </form>
     <p>Share the address of the <a th:href="@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">published environment</a>
-        with a member of your organisation. Open the link and copy its address from the browser address bar.</p>
+        with a member of your organisation.</p>
     <button id="copy-environment" type="button" hidden
             th:attr="data-copy-path=@{/orgs/{org}/environments/{environment}(org=${org},environment=${environment})}">Copy environment link</button>
     <span id="copy-result" role="status"></span>
+    <noscript>Open the link and copy its address from the browser address bar.</noscript>
 </main>
 </body>
 </html>

@@ -153,6 +153,7 @@ class RequestReviewNavigationTest {
                         .param("reason", reason))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
+        var manualCopy = "Open the link and copy its address from the browser address bar.";
         for (var rendered : List.of(page(path), rejected)) {
             assertThat(rendered).contains(
                     "src=\"/js/request-link.js\"",
@@ -161,7 +162,8 @@ class RequestReviewNavigationTest {
                     "Copy environment link</button>",
                     "<span id=\"copy-result\" role=\"status\"></span>",
                     "href=\"" + path + "\">published environment</a>",
-                    "Open the link and copy its address from the browser address bar.");
+                    "<noscript>" + manualCopy + "</noscript>")
+                    .containsOnlyOnce(manualCopy);
         }
     }
 
