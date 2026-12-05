@@ -93,8 +93,10 @@ class RequestController {
     }
 
     @PostMapping(path = "/requests/{id}/actions", consumes = "application/x-www-form-urlencoded")
-    String act(@PathVariable UUID id, @RequestParam String action, @AuthenticationPrincipal SottoIdentity actor,
+    String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor,
             HttpServletResponse response) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
             case "approve" -> AccessRequests.Action.APPROVE;
             case "decline" -> AccessRequests.Action.DECLINE;
@@ -103,14 +105,17 @@ class RequestController {
         };
         requests.act(actor, id, decision);
         response.setStatus(303);
-        response.setHeader("Location", "/requests/" + id);
+        response.setHeader("Location", "/requests/" + id + (page > 1 ? "?page=" + page : ""));
         return null;
     }
 
     @GetMapping("/requests/{id}")
-    String detail(@PathVariable UUID id, @AuthenticationPrincipal SottoIdentity actor, Model model) {
+    String detail(@PathVariable UUID id, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         model.addAttribute("detail", requests.detail(actor, id));
         model.addAttribute("id", id);
+        model.addAttribute("page", page);
         return "request-detail";
     }
 
