@@ -51,8 +51,10 @@ class RequestController {
 
     @PostMapping(path = ENVIRONMENT + "/unpublish", consumes = "application/x-www-form-urlencoded")
     RedirectView unpublish(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
-            @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
+            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         unpublication.confirm(actor, org, environment, version);
+        if (page > 1) redirect.addAttribute("page", page);
         redirect.addFlashAttribute("unpublished", true);
         var catalogue = new RedirectView("/orgs/" + org + "/environments", true);
         catalogue.setStatusCode(HttpStatus.SEE_OTHER);

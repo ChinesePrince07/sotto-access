@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -28,6 +29,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -90,14 +92,30 @@ class RequestReviewNavigationTest {
     }
 
     @Test
-    void cancellingUnpublicationReturnsToTheCataloguePage() throws Exception {
+    void unpublicationPreviewCarriesTheCataloguePage() throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
         var preview = catalogue + "/env/unpublish";
         when(unpublication.preview(owner, ORG, "env")).thenReturn(new EnvironmentUnpublication.Preview("Payments", 1, 0, 0));
 
-        assertThat(page(preview + "?page=2")).contains("href=\"" + catalogue + "?page=2\">Cancel</a>");
+        assertThat(page(preview + "?page=2"))
+                .contains("href=\"" + catalogue + "?page=2\">Cancel</a>", "action=\"" + preview + "?page=2\"");
         assertThat(page(preview)).contains("href=\"" + catalogue + "?page=1\">Cancel</a>");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?page=2"})
+    void confirmingUnpublicationReturnsToTheCataloguePage(String pageQuery) throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var preview = catalogue + "/env/unpublish";
+
+        mvc.perform(post(preview + pageQuery).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7"))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location", catalogue + pageQuery))
+                .andExpect(flash().attribute("unpublished", true));
+        verify(unpublication).confirm(owner, ORG, "env", 7L);
     }
 
     @Test
