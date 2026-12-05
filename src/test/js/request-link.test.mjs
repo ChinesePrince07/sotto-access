@@ -7,7 +7,8 @@ const script = new URL("../../main/resources/static/js/request-link.js", import.
 const source = readFileSync(script, "utf8");
 const copied = "Request link copied.";
 const manualCopy = "Copy the address from your browser to share the request.";
-const location = new URL("https://access.example.test/requests/example");
+const requestUrl = "https://access.example.test/requests/example";
+const location = new URL(requestUrl + "?page=2");
 
 function loadCopyButton(writeText) {
     let click;
@@ -71,5 +72,5 @@ test("a failed copy gives manual instructions and a retry can succeed", async ()
     retry.resolve();
     await retryClick;
     assert.equal(status.textContent, copied);
-    assert.deepEqual(written, [location.href, location.href]);
+    assert.deepEqual(written, [requestUrl, requestUrl]);
 });

@@ -15,14 +15,15 @@ import org.springframework.web.filter.OncePerRequestFilter;
 /** Keep navigation local to Access and bind the callback to its registered external URL. */
 final class LoginBoundary extends OncePerRequestFilter {
     static final String RETURN_PATH = LoginBoundary.class.getName() + ".returnPath";
-    private static final Pattern REQUEST = Pattern.compile(
-            "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    private static final String REQUEST_PATH =
+            "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final Pattern ORGANISATION_PAGE = Pattern.compile(
             ORGANISATION + "(?:connection|environments/" + IDENTIFIER + ")");
-    private static final Pattern PAGINATED_ORGANISATION_PAGE = Pattern.compile(
-            ORGANISATION + "(?:reviews|environments(?:/" + IDENTIFIER + "/unpublish)?)(?:[?]page=0*([1-9][0-9]{0,9}))?");
+    private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
+            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "(?:reviews|environments(?:/" + IDENTIFIER + "/unpublish)?))"
+                    + "(?:[?]page=0*([1-9][0-9]{0,9}))?");
     private final SottoRegistration registration;
 
     LoginBoundary(SottoRegistration registration) {
@@ -31,8 +32,8 @@ final class LoginBoundary extends OncePerRequestFilter {
 
     static boolean allowed(String path) {
         if (path == null) return false;
-        if ("/".equals(path) || REQUEST.matcher(path).matches() || ORGANISATION_PAGE.matcher(path).matches()) return true;
-        var page = PAGINATED_ORGANISATION_PAGE.matcher(path);
+        if ("/".equals(path) || ORGANISATION_PAGE.matcher(path).matches()) return true;
+        var page = PATH_WITH_OPTIONAL_PAGE.matcher(path);
         return page.matches() && (page.group(1) == null || Long.parseLong(page.group(1)) <= Integer.MAX_VALUE);
     }
 
@@ -42,7 +43,7 @@ final class LoginBoundary extends OncePerRequestFilter {
             response.sendError(401);
             return;
         }
-        if (PAGINATED_ORGANISATION_PAGE.matcher(target).matches()) {
+        if (PATH_WITH_OPTIONAL_PAGE.matcher(target).matches()) {
             String[] pages = request.getParameterValues("page");
             if (pages != null) {
                 if (pages.length != 1 || !allowed(target + "?page=" + pages[0])) {

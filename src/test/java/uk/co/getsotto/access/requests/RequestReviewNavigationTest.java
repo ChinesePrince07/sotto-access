@@ -4,6 +4,7 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,29 +67,43 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"approve, APPROVE, Approved", "decline, DECLINE, Declined"})
-    void reviewerCanReachTheQueueBeforeAndAfterDeciding(String action, AccessRequests.Action decision, String state)
-            throws Exception {
+    @CsvSource({
+            "approve, APPROVE, Approved, 1",
+            "decline, DECLINE, Declined, 1",
+            "approve, APPROVE, Approved, 2",
+            "decline, DECLINE, Declined, 2"
+    })
+    void reviewerCanReturnToTheQueuePageBeforeAndAfterDeciding(String action, AccessRequests.Action decision,
+            String state, int queuePage) throws Exception {
         var reviewer = signIn("reviewer");
+        var pageQuery = queuePage > 1 ? "?page=" + queuePage : "";
+        var queuePath = QUEUE + pageQuery;
+        var requestPath = history + pageQuery;
+        var actionPath = history + "/actions" + pageQuery;
+        var queueLink = "href=\"" + queuePath + "\">Review queue</a>";
         when(requests.detail(reviewer, id)).thenReturn(
                 detail("Payments", "Pending", false), detail("Payments", state, false));
-        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
-        assertThat(page(history)).contains(queueLink());
-        var redirect = mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        var pending = page(requestPath);
+        assertThat(pending).contains(queueLink);
+        if (queuePage > 1) {
+            assertThat(pending).contains("action=\"" + actionPath + "\"");
+        }
+        var redirect = mvc.perform(post(actionPath).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("action", action))
                 .andExpect(status().isSeeOther())
-                .andExpect(header().string("Location", history))
+                .andExpect(header().string("Location", requestPath))
                 .andReturn().getResponse();
         verify(requests).act(reviewer, id, decision);
 
         var decided = page(redirect.getHeader("Location"));
-        assertThat(decided).contains(queueLink()).doesNotContain("Approve request", "Decline request");
+        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request");
         if (decision == AccessRequests.Action.APPROVE) {
             assertThat(decided).contains("href=\"" + ENVIRONMENT + "\">Open environment in Sotto</a>");
         }
-        assertThat(page(QUEUE)).contains("<h1>Review queue</h1>");
-        verify(requests).queue(reviewer, ORG, 1);
+        assertThat(page(queuePath)).contains("<h1>Review queue</h1>");
+        verify(requests).queue(reviewer, ORG, queuePage);
     }
 
     @Test
@@ -118,18 +133,22 @@ class RequestReviewNavigationTest {
         verify(unpublication).confirm(owner, ORG, "env", 7L);
     }
 
-    @Test
-    void reviewQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void reviewQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch(int queuePage) throws Exception {
         var reviewer = signIn("reviewer");
         var otherId = UUID.randomUUID();
         var entries = List.of(
                 new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH),
                 new AccessRequests.QueueEntry(otherId, "Staging", "member-sam", Instant.EPOCH));
-        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(entries, false, true));
+        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(entries, false, true));
+        var pageQuery = queuePage > 1 ? "?page=" + queuePage : "";
 
-        assertThat(page(QUEUE))
-                .containsPattern("<a href=\"" + history + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
-                .containsPattern("<a href=\"/requests/" + otherId + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
+        assertThat(page(QUEUE + pageQuery))
+                .containsPattern("<a href=\"" + Pattern.quote(history + pageQuery)
+                        + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
+                .containsPattern("<a href=\"" + Pattern.quote("/requests/" + otherId + pageQuery)
+                        + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
     }
 
     @ParameterizedTest
@@ -199,9 +218,5 @@ class RequestReviewNavigationTest {
 
     private String page(String path) throws Exception {
         return mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-    }
-
-    private static String queueLink() {
-        return "href=\"" + QUEUE + "\">Review queue</a>";
     }
 }
