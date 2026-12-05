@@ -39,11 +39,13 @@ class RequestController {
     }
 
     @GetMapping(ENVIRONMENT + "/unpublish")
-    String previewUnpublication(@PathVariable String org, @PathVariable String environment,
+    String previewUnpublication(@PathVariable String org, @PathVariable String environment, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         model.addAttribute("preview", unpublication.preview(actor, org, environment));
         model.addAttribute("org", org);
         model.addAttribute("environment", environment);
+        model.addAttribute("page", page);
         return "unpublish-environment";
     }
 

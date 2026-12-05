@@ -39,6 +39,7 @@ class RequestReviewNavigationTest {
     private final UUID id = UUID.randomUUID();
     private final String history = "/requests/" + id;
     private final AccessRequests requests = mock(AccessRequests.class);
+    private final EnvironmentUnpublication unpublication = mock(EnvironmentUnpublication.class);
     private MockMvc mvc;
 
     @BeforeEach
@@ -50,7 +51,7 @@ class RequestReviewNavigationTest {
         engine.setTemplateResolver(templates);
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
-        mvc = MockMvcBuilders.standaloneSetup(new RequestController(requests, null))
+        mvc = MockMvcBuilders.standaloneSetup(new RequestController(requests, unpublication))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views)
                 .build();
@@ -86,6 +87,17 @@ class RequestReviewNavigationTest {
         }
         assertThat(page(QUEUE)).contains("<h1>Review queue</h1>");
         verify(requests).queue(reviewer, ORG, 1);
+    }
+
+    @Test
+    void cancellingUnpublicationReturnsToTheCataloguePage() throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var preview = catalogue + "/env/unpublish";
+        when(unpublication.preview(owner, ORG, "env")).thenReturn(new EnvironmentUnpublication.Preview("Payments", 1, 0, 0));
+
+        assertThat(page(preview + "?page=2")).contains("href=\"" + catalogue + "?page=2\">Cancel</a>");
+        assertThat(page(preview)).contains("href=\"" + catalogue + "?page=1\">Cancel</a>");
     }
 
     @Test

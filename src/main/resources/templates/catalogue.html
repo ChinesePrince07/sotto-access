@@ -16,7 +16,8 @@
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
             <a th:href="@{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}" th:text="${entry.label}"></a>
-            <a th:if="${catalogue.canPublish}" th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id})}"
+            <a th:if="${catalogue.canPublish}"
+               th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id},page=${page})}"
                th:aria-label="|Unpublish ${entry.label}|">Unpublish</a>
         </li>
     </ul>

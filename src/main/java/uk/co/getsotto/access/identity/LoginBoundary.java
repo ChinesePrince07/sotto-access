@@ -17,11 +17,12 @@ final class LoginBoundary extends OncePerRequestFilter {
     static final String RETURN_PATH = LoginBoundary.class.getName() + ".returnPath";
     private static final Pattern REQUEST = Pattern.compile(
             "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    private static final String ORGANISATION = "/orgs/[A-Za-z0-9_-]{1,128}/";
+    private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
+    private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final Pattern ORGANISATION_PAGE = Pattern.compile(
-            ORGANISATION + "(?:connection|environments/[A-Za-z0-9_-]{1,128}(?:/unpublish)?)");
+            ORGANISATION + "(?:connection|environments/" + IDENTIFIER + ")");
     private static final Pattern PAGINATED_ORGANISATION_PAGE = Pattern.compile(
-            ORGANISATION + "(?:reviews|environments)(?:[?]page=0*([1-9][0-9]{0,9}))?");
+            ORGANISATION + "(?:reviews|environments(?:/" + IDENTIFIER + "/unpublish)?)(?:[?]page=0*([1-9][0-9]{0,9}))?");
     private final SottoRegistration registration;
 
     LoginBoundary(SottoRegistration registration) {

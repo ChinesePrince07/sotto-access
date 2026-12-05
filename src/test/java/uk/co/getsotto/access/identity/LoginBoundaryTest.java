@@ -14,10 +14,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LoginBoundaryTest {
     private static final String QUEUE = "/orgs/team/reviews";
     private static final String CATALOGUE = "/orgs/team/environments";
+    private static final String UNPUBLICATION = CATALOGUE + "/staging/unpublish";
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE})
-    void carriesOnlyTheListPageIntoSignIn(String path) throws Exception {
+    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION})
+    void carriesOnlyThePageIntoSignIn(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("page", "2");
         request.addParameter("filter", "old");
@@ -36,8 +37,8 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE})
-    void keepsTheDefaultListDestinationWhenNoPageWasRequested(String path) throws Exception {
+    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION})
+    void keepsTheDefaultDestinationWhenNoPageWasRequested(String path) throws Exception {
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
@@ -45,8 +46,8 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE})
-    void refusesAnInvalidOrAmbiguousListPageBeforeStartingSignIn(String path) throws Exception {
+    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION})
+    void refusesAnInvalidOrAmbiguousPageBeforeStartingSignIn(String path) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", path);
             request.addParameter("page", pages);

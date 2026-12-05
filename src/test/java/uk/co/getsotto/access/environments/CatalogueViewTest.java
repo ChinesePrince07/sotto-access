@@ -90,6 +90,7 @@ class CatalogueViewTest {
 
         assertThat(html).containsSubsequence("<nav aria-label=\"Catalogue pages\">",
                 "href=\"" + CATALOGUE + "?page=1\">Previous page</a>", "<span>Page 2</span>", "</nav>");
+        assertThat(html).contains("href=\"" + CATALOGUE + "/staging/unpublish?page=2\"");
         if (hasNext) {
             assertThat(html).contains("href=\"" + CATALOGUE + "?page=3\">Next page</a>");
         } else {
