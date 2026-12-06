@@ -165,12 +165,12 @@ test("an environment copy can succeed after a failed attempt", async () => {
     assert.deepEqual(written, [environmentLocation.origin + environmentPath, environmentLocation.origin + environmentPath]);
 });
 
-test("request history copy still excludes query strings and fragments", async () => {
+test("request history copy excludes the queue page and fragment", async () => {
     const written = [];
     const { click, status } = loadCopyButton(async (url) => { written.push(url); }, {
-        pageLocation: new URL(`${location.href}?preview=1#history`)
+        pageLocation: new URL(`${requestUrl}?page=2#history`)
     });
     await click();
-    assert.deepEqual(written, [location.href]);
+    assert.deepEqual(written, [requestUrl]);
     assert.equal(status.textContent, copied);
 });
