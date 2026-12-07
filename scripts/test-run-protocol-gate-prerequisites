@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+runner=$(cd -- "$(dirname -- "$0")" && pwd -P)/run-protocol-gate
+scratch_dir=$(mktemp -d)
+trap 'rm -rf -- "$scratch_dir"' EXIT
+stderr="$scratch_dir/stderr"
+missing_caddy="$scratch_dir/missing-caddy"
+non_executable="$scratch_dir/non-executable"
+
+expect_error() {
+    local expected_status=$1 expected_text=$2 status=0
+    shift 2
+    "$runner" "$@" >/dev/null 2>"$stderr" || status=$?
+    if (( status != expected_status )) || ! grep -Fq -- "$expected_text" "$stderr"; then
+        printf 'Expected exit %s and "%s" for arguments [%s], got exit %s.\n' \
+            "$expected_status" "$expected_text" "$*" "$status" >&2
+        cat "$stderr" >&2
+        exit 1
+    fi
+}
+
+expect_path_count_errors() {
+    local mode
+    for mode in --release --cloud-image; do
+        expect_error 2 "Usage: $runner" "$mode"
+        expect_error 2 "Usage: $runner" "$mode" "$scratch_dir"
+        expect_error 2 "Usage: $runner" "$mode" "$scratch_dir" "$missing_caddy" extra
+    done
+}
+
+unset ACCESS_IMAGE ACCESS_PREVIOUS_IMAGE
+expect_path_count_errors
+expect_error 1 "ACCESS_IMAGE: set the staged Access image" --release "$scratch_dir" "$missing_caddy"
+expect_error 1 "ACCESS_IMAGE: set the staged Access image" --cloud-image "$scratch_dir" "$missing_caddy"
+
+export ACCESS_IMAGE=fixture-image
+expect_error 1 "ACCESS_PREVIOUS_IMAGE: set the previous Access image" --release "$scratch_dir" "$missing_caddy"
+
+export ACCESS_PREVIOUS_IMAGE=fixture-previous-image
+expect_path_count_errors
+
+expect_error 2 "Caddy argument $missing_caddy must point to an executable Caddy binary." "$scratch_dir" "$missing_caddy"
+: >"$non_executable"
+chmod 644 "$non_executable"
+expect_error 2 "Caddy argument $non_executable must point to an executable Caddy binary." "$scratch_dir" "$non_executable"
+
+printf 'Protocol gate prerequisite checks passed.\n'
