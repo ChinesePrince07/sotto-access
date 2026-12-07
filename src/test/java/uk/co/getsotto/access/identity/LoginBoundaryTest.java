@@ -14,11 +14,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LoginBoundaryTest {
     private static final String QUEUE = "/orgs/team/reviews";
     private static final String CATALOGUE = "/orgs/team/environments";
-    private static final String UNPUBLICATION = CATALOGUE + "/staging/unpublish";
+    private static final String ENVIRONMENT = CATALOGUE + "/staging";
+    private static final String UNPUBLICATION = ENVIRONMENT + "/unpublish";
     private static final String REQUEST = "/requests/12345678-1234-1234-1234-123456789abc";
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
     void carriesOnlyThePageIntoSignIn(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("page", "2");
@@ -32,13 +33,13 @@ class LoginBoundaryTest {
         assertThat(LoginBoundary.allowed(path + "?page=02")).isTrue();
         assertThat(LoginBoundary.allowed(path + "?page=" + Integer.MAX_VALUE)).isTrue();
         for (String target : List.of(path + "?page=2147483648", path + "?page=2&filter=old",
-                "/orgs/team/connection?page=2", "/orgs/team/environments/reviews?page=2")) {
+                "/orgs/team/connection?page=2", "/orgs/team/reviews/staging?page=2")) {
             assertThat(LoginBoundary.allowed(target)).as(target).isFalse();
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
     void keepsTheDefaultDestinationWhenNoPageWasRequested(String path) throws Exception {
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
@@ -47,7 +48,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
     void refusesAnInvalidOrAmbiguousPageBeforeStartingSignIn(String path) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", path);

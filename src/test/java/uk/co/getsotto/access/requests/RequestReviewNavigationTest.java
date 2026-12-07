@@ -3,6 +3,7 @@ package uk.co.getsotto.access.requests;
 import java.net.URI;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +22,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import uk.co.getsotto.access.environments.CatalogueViewFixture;
+import uk.co.getsotto.access.environments.EnvironmentCatalogue;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
@@ -49,6 +52,10 @@ class RequestReviewNavigationTest {
 
     @BeforeEach
     void configureViews() {
+        mvc = views(new RequestController(requests, unpublication));
+    }
+
+    private static MockMvc views(Object... controllers) {
         var templates = new ClassLoaderTemplateResolver();
         templates.setPrefix("templates/");
         templates.setSuffix(".html");
@@ -56,11 +63,12 @@ class RequestReviewNavigationTest {
         engine.setTemplateResolver(templates);
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
-        mvc = MockMvcBuilders.standaloneSetup(new RequestController(requests, unpublication))
+        var mvc = MockMvcBuilders.standaloneSetup(controllers)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views)
                 .build();
         views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+        return mvc;
     }
 
     @AfterEach
@@ -265,7 +273,30 @@ class RequestReviewNavigationTest {
     }
 
     @Test
-    void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission() throws Exception {
+    void memberCanFollowAnEnvironmentLinkAndReturnToTheSameCataloguePage() throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var firstPage = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, true, false);
+        var secondPage = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(member, ORG, Map.of(1, firstPage, 2, secondPage)));
+        when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null));
+
+        var listed = page(catalogue + "?page=2");
+        assertThat(listed).contains("<span>Page 2</span>");
+        var environment = page(link(listed, "Payments"));
+        assertThat(environment).contains("<h1>Payments</h1>");
+        assertThat(page(link(environment, "Requestable environments")))
+                .contains("<span>Page 2</span>", ">Payments</a>").doesNotContain(">Staging</a>");
+        assertThat(page(link(page(catalogue + "/env"), "Requestable environments")))
+                .contains("<span>Page 1</span>", ">Staging</a>");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?page=2"})
+    void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission(String pageQuery) throws Exception {
         var requester = signIn("requester");
         var path = "/orgs/" + ORG + "/environments/env";
         var reason = "a".repeat(501);
@@ -273,12 +304,15 @@ class RequestReviewNavigationTest {
         when(requests.submit(requester, ORG, "env", reason))
                 .thenReturn(requestableEnvironment("Use up to 500 characters of plain text for the reason."));
 
-        var rejected = mvc.perform(post(path + "/requests").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        var action = path + "/requests" + pageQuery;
+        var intake = page(path + pageQuery);
+        assertThat(intake).contains("action=\"" + action + "\"");
+        var rejected = mvc.perform(post(action).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", reason))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
         var manualCopy = "Open the link and copy its address from the browser address bar.";
-        for (var rendered : List.of(page(path), rejected)) {
+        for (var rendered : List.of(intake, rejected)) {
             assertThat(rendered).contains(
                     "src=\"/js/request-link.js\"",
                     "id=\"copy-environment\" type=\"button\" hidden",
@@ -286,6 +320,7 @@ class RequestReviewNavigationTest {
                     "Copy environment link</button>",
                     "<span id=\"copy-result\" role=\"status\"></span>",
                     "href=\"" + path + "\">published environment</a>",
+                    "href=\"/orgs/" + ORG + "/environments" + pageQuery + "\">Requestable environments</a>",
                     "<noscript>" + manualCopy + "</noscript>")
                     .containsOnlyOnce(manualCopy);
         }
@@ -320,5 +355,11 @@ class RequestReviewNavigationTest {
 
     private String page(String path) throws Exception {
         return mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    }
+
+    private static String link(String html, String label) {
+        var match = Pattern.compile("<a href=\"([^\"]+)\">" + Pattern.quote(label) + "</a>").matcher(html);
+        assertThat(match.find()).as("link to %s", label).isTrue();
+        return match.group(1);
     }
 }

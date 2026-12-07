@@ -39,8 +39,10 @@ class RequestController {
 
     @GetMapping(ENVIRONMENT)
     String intake(@PathVariable String org, @PathVariable String environment,
+            @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
-        return environmentPage(org, environment, requests.inspect(actor, org, environment), model);
+        if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        return environmentPage(org, environment, requests.inspect(actor, org, environment), cataloguePage, model);
     }
 
     @GetMapping(ENVIRONMENT + "/unpublish")
@@ -68,7 +70,9 @@ class RequestController {
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
+            @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
             @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) {
+        if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var page = requests.submit(actor, org, environment, reason);
         if (page.open() != null) {
             response.setStatus(303);
@@ -77,13 +81,14 @@ class RequestController {
         }
         if (page.problem() != null) model.addAttribute("reason", reason);
         response.setStatus(page.problem() == null ? 409 : 400);
-        return environmentPage(org, environment, page, model);
+        return environmentPage(org, environment, page, cataloguePage, model);
     }
 
-    private String environmentPage(String org, String environment, AccessRequests.Page page, Model model) {
+    private String environmentPage(String org, String environment, AccessRequests.Page page, int cataloguePage, Model model) {
         model.addAttribute("org", org);
         model.addAttribute("environment", environment);
         model.addAttribute("page", page);
+        model.addAttribute("cataloguePage", cataloguePage);
         return "published-environment";
     }
 
