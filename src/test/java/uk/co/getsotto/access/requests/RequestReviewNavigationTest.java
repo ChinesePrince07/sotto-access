@@ -187,8 +187,28 @@ class RequestReviewNavigationTest {
         verify(unpublication).confirm(owner, ORG, "env", 7L);
     }
 
+    @Test
+    void anEmptyLaterQueuePageLinksDirectlyBackToTheFirstPage() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 6)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE + "?page=6"))
+                .contains("No pending requests to review on this page.",
+                        "href=\"" + QUEUE + "\">Go to first page</a>",
+                        "href=\"" + QUEUE + "?page=5\">Previous page</a>");
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
+    void theFirstTwoEmptyQueuePagesNeedNoAdditionalLink(int queuePage) throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(QUEUE + "?page=" + queuePage)).doesNotContain("Go to first page");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 6})
     void reviewQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch(int queuePage) throws Exception {
         var reviewer = signIn("reviewer");
         var otherId = UUID.randomUUID();
@@ -202,7 +222,8 @@ class RequestReviewNavigationTest {
                 .containsPattern("<a href=\"" + Pattern.quote(history + pageQuery)
                         + "\"\\s+aria-label=\"Staging, requested by member-alex\">Staging</a>")
                 .containsPattern("<a href=\"" + Pattern.quote("/requests/" + otherId + pageQuery)
-                        + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>");
+                        + "\"\\s+aria-label=\"Staging, requested by member-sam\">Staging</a>")
+                .doesNotContain("Go to first page");
     }
 
     @ParameterizedTest
