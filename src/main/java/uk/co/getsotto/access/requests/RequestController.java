@@ -96,7 +96,7 @@ class RequestController {
     @PostMapping(path = "/requests/{id}/actions", consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor,
-            HttpServletResponse response) {
+            HttpServletResponse response, Model model) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
             case "approve" -> AccessRequests.Action.APPROVE;
@@ -104,9 +104,15 @@ class RequestController {
             case "withdraw" -> AccessRequests.Action.WITHDRAW;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         };
-        requests.act(actor, id, decision);
+        var history = "/requests/" + id + (page > 1 ? "?page=" + page : "");
+        try {
+            requests.act(actor, id, decision);
+        } catch (MetadataUnavailable failure) {
+            model.addAttribute("requestHistory", history);
+            return message(response, model, 503, "Sotto is temporarily unavailable.");
+        }
         response.setStatus(303);
-        response.setHeader("Location", "/requests/" + id + (page > 1 ? "?page=" + page : ""));
+        response.setHeader("Location", history);
         return null;
     }
 

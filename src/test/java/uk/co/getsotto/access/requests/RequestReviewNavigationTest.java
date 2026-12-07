@@ -119,16 +119,19 @@ class RequestReviewNavigationTest {
         assertThat(html).contains("Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
     }
 
-    @Test
-    void anUnavailableReviewActionKeepsTheHomeLink() throws Exception {
-        var reviewer = signIn("reviewer");
-        doThrow(new MetadataUnavailable()).when(requests).act(reviewer, id, AccessRequests.Action.APPROVE);
+    @ParameterizedTest
+    @CsvSource({"approve, APPROVE, reviewer, '?page=2'", "withdraw, WITHDRAW, requester, ''"})
+    void anUnavailableActionLinksBackToTheRequest(String action, AccessRequests.Action decision, String user,
+            String pageQuery) throws Exception {
+        var actor = signIn(user);
+        doThrow(new MetadataUnavailable()).when(requests).act(actor, id, decision);
 
-        var html = mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("action", "approve"))
+        var html = mvc.perform(post(history + "/actions" + pageQuery).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", action))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("Sotto Access home").doesNotContain("Retry this page");
+        assertThat(html).contains("href=\"" + history + pageQuery + "\">Return to request</a>", "Sotto Access home")
+                .doesNotContain("Retry this page");
     }
 
     @Test
