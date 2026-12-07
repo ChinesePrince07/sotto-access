@@ -346,6 +346,30 @@ class RequestReviewNavigationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"", "?page=2"})
+    void anUnavailableSubmissionLinksBackToTheEnvironment(String pageQuery) throws Exception {
+        var requester = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var environment = catalogue + "/env";
+        var reason = "Check the staging deployment";
+        when(requests.submit(requester, ORG, "env", reason)).thenThrow(new MetadataUnavailable());
+        when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
+
+        var error = mvc.perform(post(environment + "/requests" + pageQuery)
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+        assertThat(error).contains("Sotto is temporarily unavailable.", "Sotto Access home")
+                .doesNotContain("Retry this page", "Request access for myself", reason);
+
+        var recovery = link(error, "Return to environment");
+        assertThat(recovery).isEqualTo(environment + pageQuery);
+        assertThat(page(recovery)).contains("Request access for myself",
+                "href=\"" + catalogue + pageQuery + "\">Requestable environments</a>");
+        verify(requests).submit(requester, ORG, "env", reason);
+        verify(requests).inspect(requester, ORG, "env");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?page=2"})
     void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission(String pageQuery) throws Exception {
         var requester = signIn("requester");
         var path = "/orgs/" + ORG + "/environments/env";
