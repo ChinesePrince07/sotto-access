@@ -15,7 +15,10 @@
     <p th:if="${catalogue.entries.isEmpty()}">No published environments on this page.</p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
-            <a th:href="@{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}" th:text="${entry.label}"></a>
+            <a th:href="${page > 1}
+                       ? @{/orgs/{org}/environments/{id}(org=${org},id=${entry.id},page=${page})}
+                       : @{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}"
+               th:text="${entry.label}"></a>
             <a th:if="${catalogue.canPublish}"
                th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id},page=${page})}"
                th:aria-label="|Unpublish ${entry.label}|">Unpublish</a>

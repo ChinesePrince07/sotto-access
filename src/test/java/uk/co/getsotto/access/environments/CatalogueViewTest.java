@@ -136,7 +136,7 @@ class CatalogueViewTest {
                 .andExpect(status().is(environment.equals("published") ? 409 : 400))
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("href=\"" + CATALOGUE + "/staging\"", ">Staging</a>",
+        assertThat(html).contains("href=\"" + CATALOGUE + "/staging?page=2\"", ">Staging</a>",
                 "<span>Page 2</span>", "value=\"" + environment + "\"", "value=\"Payments\"");
     }
 
