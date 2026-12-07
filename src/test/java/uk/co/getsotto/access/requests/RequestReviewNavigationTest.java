@@ -205,6 +205,36 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void aStaleUnpublicationConfirmationLinksBackToTheCatalogue(int cataloguePage) throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var preview = catalogue + "/env/unpublish?page=" + cataloguePage;
+        var publishedAgain = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), true, false, true);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, publishedAgain)));
+        when(unpublication.preview(owner, ORG, "env")).thenReturn(
+                new EnvironmentUnpublication.Preview("Payments", 7, 0, 0),
+                new EnvironmentUnpublication.Preview("Payments", 8, 1, 0));
+        doThrow(new AccessRequests.Missing()).when(unpublication).confirm(owner, ORG, "env", 7L);
+        assertThat(page(preview)).contains("name=\"version\" value=\"7\"");
+
+        var html = mvc.perform(post(preview).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7"))
+                .andExpect(status().isNotFound()).andExpect(flash().attributeCount(0))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("This page is unavailable.", "Sotto Access home")
+                .doesNotContain("Retry this page", "Confirm unpublication", "Payments");
+
+        var recovery = link(html, "Return to catalogue");
+        assertThat(recovery).isEqualTo(catalogue + (cataloguePage > 1 ? "?page=" + cataloguePage : ""));
+        assertThat(page(recovery)).contains("href=\"" + preview + "\"");
+        assertThat(page(preview)).contains("name=\"version\" value=\"8\"");
+        verify(unpublication).confirm(owner, ORG, "env", 7L);
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", "?page=2"})
     void confirmingUnpublicationReturnsToTheCataloguePage(String pageQuery) throws Exception {
         var owner = signIn("owner");
