@@ -206,6 +206,27 @@ class RequestReviewNavigationTest {
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
+    void aStaleUnpublicationPreviewLinksBackToTheCatalogue(int cataloguePage) throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var preview = catalogue + "/env/unpublish?page=" + cataloguePage;
+        var remaining = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), true, false, true);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, remaining)));
+        when(unpublication.preview(owner, ORG, "env")).thenThrow(new AccessRequests.Missing());
+
+        var html = mvc.perform(get(preview)).andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        var recovery = link(html, "Return to catalogue");
+        assertThat(recovery).isEqualTo(catalogue + (cataloguePage > 1 ? "?page=" + cataloguePage : ""));
+        assertThat(html).contains("<h1>Unpublish environment</h1>", "This page is unavailable.")
+                .doesNotContain("Confirm unpublication");
+        assertThat(page(recovery)).contains(">Staging</a>");
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
     void aStaleUnpublicationConfirmationLinksBackToTheCatalogue(int cataloguePage) throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
