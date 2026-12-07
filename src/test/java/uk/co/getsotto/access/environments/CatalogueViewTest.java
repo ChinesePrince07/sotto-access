@@ -86,15 +86,38 @@ class CatalogueViewTest {
                 "<a href=\"\">Retry this page</a>");
     }
 
-    @Test
-    void anUnavailablePublicationKeepsTheHomeLink() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void anUnavailablePublicationLinksBackToTheCataloguePage(int page) throws Exception {
         doThrow(new MetadataUnavailable()).when(catalogue).publish(owner, ORG, "staging", "Staging");
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, page);
 
         var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("environment", "staging").param("label", "Staging"))
+                        .param("environment", "staging").param("label", "Staging")
+                        .param("page", Integer.toString(page)))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("Sotto Access home").doesNotContain("Retry this page");
+        assertThat(html).contains("Sotto Access home").doesNotContain("Retry this page", "Publish environment");
+        var link = Pattern.compile("<a href=\"([^\"]+)\">Return to catalogue</a>").matcher(html);
+        assertThat(link.find()).as("return to catalogue link").isTrue();
+        var destination = link.group(1);
+        assertThat(destination).isEqualTo(CATALOGUE + (page > 1 ? "?page=" + page : ""));
+
+        var returned = mvc.perform(get(destination))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(input(returned, "page")).contains("value=\"" + page + "\"");
+    }
+
+    @Test
+    void anUnavailableCatalogueAfterARejectedPublicationLinksBackToTheCataloguePage() throws Exception {
+        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2);
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "published").param("label", "Payments").param("page", "2"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("href=\"" + CATALOGUE + "?page=2\">Return to catalogue</a>")
+                .doesNotContain("Retry this page");
     }
 
     @Test
