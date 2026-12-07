@@ -67,13 +67,18 @@ class ConnectionController {
                 session.setAttribute(ATTEMPT, recent);
             }
         } catch (OrganisationConnections.MetadataUnavailable | DataAccessException | TransactionException failure) {
-            response.setStatus(503);
-            return result(OrganisationConnections.State.UNAVAILABLE, null, model);
+            return setupUnavailable(response, model);
         } catch (Failure failure) {
-            return result(OrganisationConnections.ended(failure)
-                    ? OrganisationConnections.State.RESTART : OrganisationConnections.State.UNAVAILABLE, null, model);
+            return OrganisationConnections.ended(failure)
+                    ? result(OrganisationConnections.State.RESTART, null, model)
+                    : setupUnavailable(response, model);
         }
         return complete(staged, session, response);
+    }
+
+    private String setupUnavailable(HttpServletResponse response, Model model) {
+        response.setStatus(503);
+        return result(OrganisationConnections.State.UNAVAILABLE, null, model);
     }
 
     private static String fingerprint(String code) {

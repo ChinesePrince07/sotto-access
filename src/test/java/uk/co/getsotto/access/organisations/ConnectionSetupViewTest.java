@@ -1,15 +1,20 @@
 package uk.co.getsotto.access.organisations;
 
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import uk.co.getsotto.access.sotto.SottoClient.Failure;
+import uk.co.getsotto.access.sotto.SottoClient.Kind;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -21,12 +26,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ConnectionSetupViewTest {
-    @ParameterizedTest
-    @MethodSource("storageFailures")
-    void showsRecoveryGuidanceWhenSetupCannotSaveAnAttempt(RuntimeException failure) throws Exception {
-        var connections = mock(OrganisationConnections.class);
-        var code = "one-time-fixture-code";
-        when(connections.stage(code)).thenThrow(failure);
+    private static final String CODE = "one-time-fixture-code";
+    private final OrganisationConnections connections = mock(OrganisationConnections.class);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void configureViews() {
         var templates = new ClassLoaderTemplateResolver();
         templates.setPrefix("templates/");
         templates.setSuffix(".html");
@@ -34,25 +39,55 @@ class ConnectionSetupViewTest {
         engine.setTemplateResolver(templates);
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
-        var mvc = MockMvcBuilders.standaloneSetup(new ConnectionController(connections))
+        mvc = MockMvcBuilders.standaloneSetup(new ConnectionController(connections))
                 .setViewResolvers(views).build();
         views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+    }
+
+    @ParameterizedTest
+    @MethodSource("unavailableFailures")
+    void reportsServiceUnavailableWithSetupRecoveryGuidance(Exception failure) throws Exception {
+        when(connections.stage(CODE)).thenThrow(failure);
 
         var html = mvc.perform(post("/access/setup").contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("code", code))
+                        .param("code", CODE))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(header().doesNotExist("Location"))
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("The connection is temporarily unavailable.",
                 "Open the setup link from Sotto again. If it has expired, start a fresh setup there.")
-                .doesNotContain("Retry setup", code, failure.getMessage());
-        verify(connections).stage(code);
+                .doesNotContain("Retry setup", CODE, failure.getMessage());
+        verify(connections).stage(CODE);
         verifyNoMoreInteractions(connections);
     }
 
-    private static Stream<RuntimeException> storageFailures() {
+    @Test
+    void anExpiredAttemptStillShowsRestartGuidance() throws Exception {
+        var expired = upstreamFailure(Kind.CONFLICT, "access_attempt_expired");
+        when(connections.stage(CODE)).thenThrow(expired);
+
+        var html = mvc.perform(post("/access/setup").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("code", CODE))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Location"))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("This setup has ended.", "start again in Sotto.")
+                .doesNotContain("The connection is temporarily unavailable.", CODE);
+    }
+
+    private static Stream<Exception> unavailableFailures() {
         return Stream.of(new DataAccessResourceFailureException("fixture write failure"),
-                new CannotCreateTransactionException("fixture transaction failure"));
+                new CannotCreateTransactionException("fixture transaction failure"),
+                upstreamFailure(Kind.TIMEOUT, null), upstreamFailure(Kind.UNAVAILABLE, null));
+    }
+
+    private static Failure upstreamFailure(Kind kind, String code) {
+        var failure = mock(Failure.class);
+        when(failure.kind()).thenReturn(kind);
+        when(failure.code()).thenReturn(code);
+        when(failure.getMessage()).thenReturn("fixture upstream failure");
+        return failure;
     }
 }
