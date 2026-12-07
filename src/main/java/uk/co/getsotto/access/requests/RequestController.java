@@ -33,6 +33,7 @@ class RequestController {
     private static final String QUEUE = "/orgs/{org}/reviews";
     private static final String HISTORY = "/requests/{id}";
     private static final String ACTIONS = HISTORY + "/actions";
+    private static final String PAGE_UNAVAILABLE = "This page is unavailable.";
     private final AccessRequests requests;
 
     private final EnvironmentUnpublication unpublication;
@@ -72,6 +73,11 @@ class RequestController {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         try {
             unpublication.confirm(actor, org, environment, version);
+        } catch (AccessRequests.Missing failure) {
+            return new ModelAndView("catalogue-message", Map.of(
+                    "heading", "Unpublish environment",
+                    "message", PAGE_UNAVAILABLE), HttpStatus.NOT_FOUND)
+                    .addAllObjects(returnToCatalogue(org, page));
         } catch (MetadataUnavailable failure) {
             var preview = UriComponentsBuilder.fromPath(UNPUBLISH).queryParam("page", page)
                     .encode().buildAndExpand(org, environment).toUriString();
@@ -118,11 +124,15 @@ class RequestController {
 
     private String missingEnvironment(String org, int cataloguePage,
             HttpServletRequest request, HttpServletResponse response, Model model) {
+        model.addAllAttributes(returnToCatalogue(org, cataloguePage));
+        return missing(request, response, model);
+    }
+
+    private Map<String, String> returnToCatalogue(String org, int cataloguePage) {
         var destination = UriComponentsBuilder.fromPath(CATALOGUE);
         if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
-        model.addAttribute("returnPath", destination.encode().buildAndExpand(org).toUriString());
-        model.addAttribute("returnLabel", "Return to catalogue");
-        return missing(request, response, model);
+        return Map.of("returnPath", destination.encode().buildAndExpand(org).toUriString(),
+                "returnLabel", "Return to catalogue");
     }
 
     private String environmentPage(String org, String environment, AccessRequests.Page page, int cataloguePage, Model model) {
@@ -195,7 +205,7 @@ class RequestController {
 
     @ExceptionHandler(AccessRequests.Missing.class)
     String missing(HttpServletRequest request, HttpServletResponse response, Model model) {
-        return message(request, response, model, 404, "This page is unavailable.");
+        return message(request, response, model, 404, PAGE_UNAVAILABLE);
     }
 
     private String message(HttpServletRequest request, HttpServletResponse response, Model model,
