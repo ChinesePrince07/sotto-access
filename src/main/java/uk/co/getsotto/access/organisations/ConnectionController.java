@@ -66,7 +66,7 @@ class ConnectionController {
                 if (recent.size() > 8) recent.pollFirstEntry();
                 session.setAttribute(ATTEMPT, recent);
             }
-        } catch (OrganisationConnections.MetadataUnavailable failure) {
+        } catch (OrganisationConnections.MetadataUnavailable | DataAccessException | TransactionException failure) {
             response.setStatus(503);
             return result(OrganisationConnections.State.UNAVAILABLE, null, model);
         } catch (Failure failure) {
