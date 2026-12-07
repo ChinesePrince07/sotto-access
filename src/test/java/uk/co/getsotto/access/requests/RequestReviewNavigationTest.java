@@ -466,6 +466,17 @@ class RequestReviewNavigationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"Pending", "Approved", "Declined", "Withdrawn", "Fulfilled", "Access already granted", "Closed"})
+    void requesterCanReturnToTheCatalogueFromSavedHistory(String state) throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenReturn(detail("Payments", state, true));
+
+        var rendered = page(history);
+        assertThat(rendered).contains("<dd>" + state + "</dd>");
+        assertThat(link(rendered, "Requestable environments")).isEqualTo("/orgs/" + ORG + "/environments");
+    }
+
     @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
