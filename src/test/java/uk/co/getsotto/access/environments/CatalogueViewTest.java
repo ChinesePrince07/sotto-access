@@ -81,7 +81,9 @@ class CatalogueViewTest {
         var html = mvc.perform(get(CATALOGUE + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+        assertThat(html).contains("<title>Requestable environments · Sotto Access</title>",
+                "<h1>Requestable environments</h1>", "Sotto is temporarily unavailable.",
+                "<a href=\"\">Retry this page</a>");
     }
 
     @Test
