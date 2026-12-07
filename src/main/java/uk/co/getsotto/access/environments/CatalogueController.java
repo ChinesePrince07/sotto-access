@@ -56,8 +56,9 @@ class CatalogueController {
             response.setStatus(problem instanceof EnvironmentCatalogue.AlreadyPublished ? 409 : 400);
             return view;
         }
+        var destination = "/orgs/" + org + "/environments/" + environment;
         response.setStatus(303);
-        response.setHeader("Location", "/orgs/" + org + "/environments/" + environment);
+        response.setHeader("Location", page > 1 ? destination + "?page=" + page : destination);
         return null;
     }
 

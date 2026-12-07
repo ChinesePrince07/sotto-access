@@ -295,6 +295,32 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void ownerCanReturnToTheCataloguePageAfterPublishing(int cataloguePage) throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var pageQuery = cataloguePage > 1 ? "?page=" + cataloguePage : "";
+        var origin = new EnvironmentCatalogue.Page(List.of(), true, false, true);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(owner, ORG, Map.of(1, origin, 2, origin)));
+        when(requests.inspect(owner, ORG, "env")).thenReturn(requestableEnvironment(null));
+        assertThat(page(catalogue + pageQuery)).contains("name=\"page\" value=\"" + cataloguePage + "\"");
+
+        var redirect = mvc.perform(post(catalogue).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "env").param("label", "Payments")
+                        .param("page", Integer.toString(cataloguePage)))
+                .andExpect(status().isSeeOther()).andReturn().getResponse();
+        var environment = page(redirect.getRedirectedUrl());
+        var returnLink = link(environment, "Requestable environments");
+
+        assertThat(returnLink).isEqualTo(catalogue + pageQuery);
+        var returned = page(returnLink);
+        if (cataloguePage > 1) {
+            assertThat(returned).contains("<span>Page " + cataloguePage + "</span>");
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", "?page=2"})
     void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission(String pageQuery) throws Exception {
         var requester = signIn("requester");
