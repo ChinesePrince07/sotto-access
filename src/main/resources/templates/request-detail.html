@@ -32,6 +32,9 @@
                     ? @{/orgs/{org}/reviews(org=${detail.org},page=${page})}
                     : @{/orgs/{org}/reviews(org=${detail.org})}">Review queue</a>
     </p>
+    <p th:if="${detail.mine and (detail.request.state == 'Pending' or detail.request.state == 'Withdrawn')}">
+        <a th:href="@{/orgs/{org}/environments(org=${detail.org})}">Requestable environments</a>
+    </p>
     <section th:if="${detail.request.state == 'Approved'}">
         <h2>Awaiting grant in Sotto</h2>
         <p>An organisation admin or owner with the environment key can share it with the requester in Sotto.</p>
