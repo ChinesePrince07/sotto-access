@@ -27,7 +27,8 @@ import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnava
 @Controller
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class RequestController {
-    private static final String ENVIRONMENT = "/orgs/{org}/environments/{environment}";
+    private static final String CATALOGUE = "/orgs/{org}/environments";
+    private static final String ENVIRONMENT = CATALOGUE + "/{environment}";
     private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
     private static final String QUEUE = "/orgs/{org}/reviews";
     private static final String HISTORY = "/requests/{id}";
@@ -44,9 +45,14 @@ class RequestController {
     @GetMapping(ENVIRONMENT)
     String intake(@PathVariable String org, @PathVariable String environment,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
-            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+            @AuthenticationPrincipal SottoIdentity actor, Model model,
+            HttpServletRequest request, HttpServletResponse response) {
         if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        return environmentPage(org, environment, requests.inspect(actor, org, environment), cataloguePage, model);
+        try {
+            return environmentPage(org, environment, requests.inspect(actor, org, environment), cataloguePage, model);
+        } catch (AccessRequests.Missing failure) {
+            return missingEnvironment(org, cataloguePage, request, response, model);
+        }
     }
 
     @GetMapping(UNPUBLISH)
@@ -91,6 +97,8 @@ class RequestController {
         AccessRequests.Page page;
         try {
             page = requests.submit(actor, org, environment, reason);
+        } catch (AccessRequests.Missing failure) {
+            return missingEnvironment(org, cataloguePage, request, response, model);
         } catch (MetadataUnavailable failure) {
             var destination = UriComponentsBuilder.fromPath(ENVIRONMENT);
             if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
@@ -106,6 +114,15 @@ class RequestController {
         if (page.problem() != null) model.addAttribute("reason", reason);
         response.setStatus(page.problem() == null ? 409 : 400);
         return environmentPage(org, environment, page, cataloguePage, model);
+    }
+
+    private String missingEnvironment(String org, int cataloguePage,
+            HttpServletRequest request, HttpServletResponse response, Model model) {
+        var destination = UriComponentsBuilder.fromPath(CATALOGUE);
+        if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
+        model.addAttribute("returnPath", destination.encode().buildAndExpand(org).toUriString());
+        model.addAttribute("returnLabel", "Return to catalogue");
+        return missing(request, response, model);
     }
 
     private String environmentPage(String org, String environment, AccessRequests.Page page, int cataloguePage, Model model) {

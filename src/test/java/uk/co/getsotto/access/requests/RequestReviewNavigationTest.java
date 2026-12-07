@@ -125,7 +125,7 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
-                "This page is unavailable.");
+                "This page is unavailable.").doesNotContain("Return to catalogue");
     }
 
     @Test
@@ -342,6 +342,42 @@ class RequestReviewNavigationTest {
         if (cataloguePage > 1) {
             assertThat(returned).contains("<span>Page " + cataloguePage + "</span>");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "?page=2"})
+    void aMissingEnvironmentLinksBackToTheCatalogue(String pageQuery) throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        when(requests.inspect(member, ORG, "env")).thenThrow(new AccessRequests.Missing());
+
+        var error = mvc.perform(get(catalogue + "/env" + pageQuery))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+
+        assertThat(error).contains("This page is unavailable.", "Sotto Access home")
+                .doesNotContain("Retry this page", "Request access for myself");
+        assertThat(link(error, "Return to catalogue")).isEqualTo(catalogue + pageQuery);
+    }
+
+    @Test
+    void aRequestForAnUnpublishedEnvironmentReturnsToTheCataloguePage() throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var cataloguePage = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("staging", "Staging")), false, false, false);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(member, ORG, Map.of(2, cataloguePage)));
+        var reason = "Check the staging deployment";
+        when(requests.submit(member, ORG, "env", reason)).thenThrow(new AccessRequests.Missing());
+
+        var error = mvc.perform(post(catalogue + "/env/requests?page=2")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+
+        assertThat(error).contains("This page is unavailable.")
+                .doesNotContain("Retry this page", "Request access for myself", reason);
+        assertThat(page(link(error, "Return to catalogue")))
+                .contains("<span>Page 2</span>", ">Staging</a>");
     }
 
     @ParameterizedTest
