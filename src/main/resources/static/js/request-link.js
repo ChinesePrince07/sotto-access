@@ -9,6 +9,7 @@ copyButton.hidden = false;
 copyButton.addEventListener("click", async () => {
     const attempt = ++latestCopyAttempt;
     const status = document.getElementById("copy-result");
+    status.textContent = "";
     let message = copiedMessage;
     try {
         const path = requestButton ? window.location.pathname : copyButton.dataset.copyPath;

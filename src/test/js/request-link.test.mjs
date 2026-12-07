@@ -70,6 +70,7 @@ test("a failed copy gives manual instructions and a retry can succeed", async ()
     assert.equal(status.textContent, manualCopy);
 
     const retryClick = click();
+    assert.equal(status.textContent, "");
     retry.resolve();
     await retryClick;
     assert.equal(status.textContent, copied);
@@ -85,6 +86,21 @@ const environmentOptions = {
 };
 const environmentCopied = "Environment link copied.";
 const environmentManualCopy = "Open the published environment link and copy its address from your browser.";
+
+test("a new environment copy clears the previous success while it waits", async () => {
+    const retry = Promise.withResolvers();
+    const pending = [Promise.resolve(), retry.promise];
+    const { click, status } = loadCopyButton(() => pending.shift(), environmentOptions);
+
+    await click();
+    assert.equal(status.textContent, environmentCopied);
+
+    const copying = click();
+    assert.equal(status.textContent, "");
+    retry.reject(new Error("Clipboard unavailable"));
+    await copying;
+    assert.equal(status.textContent, environmentManualCopy);
+});
 
 test("environment copy excludes the query and fragment and waits for the clipboard", async () => {
     const pending = Promise.withResolvers();
