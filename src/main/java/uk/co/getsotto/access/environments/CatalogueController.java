@@ -84,6 +84,7 @@ class CatalogueController {
 
     private String error(HttpServletResponse response, Model model, int status, String message) {
         response.setStatus(status);
+        model.addAttribute("heading", "Requestable environments");
         model.addAttribute("message", message);
         return "catalogue-message";
     }

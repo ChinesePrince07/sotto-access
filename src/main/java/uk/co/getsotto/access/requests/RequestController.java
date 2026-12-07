@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
 import uk.co.getsotto.access.identity.SottoIdentity;
@@ -24,6 +25,9 @@ import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnava
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class RequestController {
     private static final String ENVIRONMENT = "/orgs/{org}/environments/{environment}";
+    private static final String QUEUE = "/orgs/{org}/reviews";
+    private static final String HISTORY = "/requests/{id}";
+    private static final String ACTIONS = HISTORY + "/actions";
     private final AccessRequests requests;
 
     private final EnvironmentUnpublication unpublication;
@@ -83,7 +87,7 @@ class RequestController {
         return "published-environment";
     }
 
-    @GetMapping("/orgs/{org}/reviews")
+    @GetMapping(QUEUE)
     String queue(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -93,10 +97,10 @@ class RequestController {
         return "review-queue";
     }
 
-    @PostMapping(path = "/requests/{id}/actions", consumes = "application/x-www-form-urlencoded")
+    @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor,
-            HttpServletResponse response, Model model) {
+            HttpServletRequest request, HttpServletResponse response, Model model) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
             case "approve" -> AccessRequests.Action.APPROVE;
@@ -109,14 +113,14 @@ class RequestController {
             requests.act(actor, id, decision);
         } catch (MetadataUnavailable failure) {
             model.addAttribute("requestHistory", history);
-            return message(response, model, 503, "Sotto is temporarily unavailable.");
+            return message(request, response, model, 503, "Sotto is temporarily unavailable.");
         }
         response.setStatus(303);
         response.setHeader("Location", history);
         return null;
     }
 
-    @GetMapping("/requests/{id}")
+    @GetMapping(HISTORY)
     String detail(@PathVariable UUID id, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -129,26 +133,34 @@ class RequestController {
     @ExceptionHandler(MetadataUnavailable.class)
     String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
         model.addAttribute("retryRead", "GET".equals(request.getMethod()));
-        return message(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
+        return message(request, response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
     }
 
     @ExceptionHandler(AccessRequests.EligibilityDenied.class)
-    String ineligible(HttpServletResponse response, Model model) {
-        return message(response, model, 403, "Your current Sotto Cloud eligibility does not allow this action.");
+    String ineligible(HttpServletRequest request, HttpServletResponse response, Model model) {
+        return message(request, response, model, 403, "Your current Sotto Cloud eligibility does not allow this action.");
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    String forbidden(HttpServletResponse response, Model model) {
-        return message(response, model, 403, "You do not have permission for this action.");
+    String forbidden(HttpServletRequest request, HttpServletResponse response, Model model) {
+        return message(request, response, model, 403, "You do not have permission for this action.");
     }
 
     @ExceptionHandler(AccessRequests.Missing.class)
-    String missing(HttpServletResponse response, Model model) {
-        return message(response, model, 404, "This page is unavailable.");
+    String missing(HttpServletRequest request, HttpServletResponse response, Model model) {
+        return message(request, response, model, 404, "This page is unavailable.");
     }
 
-    private String message(HttpServletResponse response, Model model, int status, String message) {
+    private String message(HttpServletRequest request, HttpServletResponse response, Model model,
+            int status, String message) {
+        var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
+        var heading = switch (route) {
+            case QUEUE -> "Review queue";
+            case HISTORY, ACTIONS -> "Request history";
+            default -> "Requestable environments";
+        };
         response.setStatus(status);
+        model.addAttribute("heading", heading);
         model.addAttribute("message", message);
         return "catalogue-message";
     }

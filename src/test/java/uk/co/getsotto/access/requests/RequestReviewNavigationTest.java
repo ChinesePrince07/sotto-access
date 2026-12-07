@@ -109,6 +109,30 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void missingRequestHistoryKeepsTheGenericExplanation() throws Exception {
+        var requester = signIn("requester");
+        when(requests.detail(requester, id)).thenThrow(new AccessRequests.Missing());
+
+        var html = mvc.perform(get(history))
+                .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
+                "This page is unavailable.");
+    }
+
+    @Test
+    void unavailableReviewQueueOffersToRetryTheRead() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 2)).thenThrow(new MetadataUnavailable());
+
+        var html = mvc.perform(get(QUEUE + "?page=2"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<title>Review queue · Sotto Access</title>", "<h1>Review queue</h1>",
+                "Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+    }
+
+    @Test
     void anUnavailableRequestOffersToRetryTheRead() throws Exception {
         var reviewer = signIn("reviewer");
         when(requests.detail(reviewer, id)).thenThrow(new MetadataUnavailable());
@@ -116,7 +140,8 @@ class RequestReviewNavigationTest {
         var html = mvc.perform(get(history + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+        assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
+                "Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
     }
 
     @ParameterizedTest
@@ -130,7 +155,8 @@ class RequestReviewNavigationTest {
                         .param("action", action))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("href=\"" + history + pageQuery + "\">Return to request</a>", "Sotto Access home")
+        assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
+                "href=\"" + history + pageQuery + "\">Return to request</a>", "Sotto Access home")
                 .doesNotContain("Retry this page");
     }
 
