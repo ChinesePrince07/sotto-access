@@ -50,7 +50,10 @@ if [[ -n $mode ]]; then
     maven_args+=("-Dit.test=$test_class")
 fi
 
-sotto_checkout=$(cd -- "$1" && pwd -P)
+if [[ -z $1 ]] || ! sotto_checkout=$(CDPATH='' cd -- "$1" 2>/dev/null && pwd -P); then
+    printf 'Sotto checkout argument %s must point to an accessible directory.\n' "$1" >&2
+    exit 2
+fi
 caddy_arg=$2
 if [[ "$caddy_arg" == */* ]]; then
     caddy=$caddy_arg
@@ -63,7 +66,12 @@ if [[ -z "$caddy" || ! -f "$caddy" || ! -x "$caddy" ]]; then
 fi
 caddy=$(cd -- "$(dirname -- "$caddy")" && pwd -P)/$(basename -- "$caddy")
 
-if [[ $(git -C "$sotto_checkout" rev-parse HEAD) != "$sotto_revision" ]] \
+if [[ $(git -C "$sotto_checkout" rev-parse --show-toplevel 2>/dev/null) != "$sotto_checkout" ]]; then
+    printf 'Sotto checkout argument %s must point to the root of a Git working tree.\n' "$1" >&2
+    exit 2
+fi
+
+if [[ $(git -C "$sotto_checkout" rev-parse --verify HEAD 2>/dev/null) != "$sotto_revision" ]] \
     || ! git -C "$sotto_checkout" diff HEAD --quiet; then
     printf 'Use a clean Sotto checkout at %s.\n' "$sotto_revision" >&2
     exit 2

@@ -45,4 +45,22 @@ expect_error 2 "Caddy argument $missing_caddy must point to an executable Caddy 
 chmod 644 "$non_executable"
 expect_error 2 "Caddy argument $non_executable must point to an executable Caddy binary." "$scratch_dir" "$non_executable"
 
+caddy_fixture="$scratch_dir/caddy"
+printf '#!/usr/bin/env bash\nexit 99\n' >"$caddy_fixture"
+chmod 755 "$caddy_fixture"
+expect_error 2 "Sotto checkout argument $scratch_dir/missing-checkout must point to an accessible directory." \
+    "$scratch_dir/missing-checkout" "$caddy_fixture"
+expect_error 2 "Sotto checkout argument $non_executable must point to an accessible directory." \
+    "$non_executable" "$caddy_fixture"
+expect_error 2 "Sotto checkout argument $scratch_dir must point to the root of a Git working tree." \
+    "$scratch_dir" "$caddy_fixture"
+
+checkout="$scratch_dir/checkout"
+git init --quiet "$checkout"
+mkdir "$checkout/subdirectory"
+expect_error 2 "Sotto checkout argument $checkout/subdirectory must point to the root of a Git working tree." \
+    "$checkout/subdirectory" "$caddy_fixture"
+ln -s "$checkout" "$scratch_dir/checkout-link"
+expect_error 2 'Use a clean Sotto checkout at' "$scratch_dir/checkout-link" "$caddy_fixture"
+
 printf 'Protocol gate prerequisite checks passed.\n'
