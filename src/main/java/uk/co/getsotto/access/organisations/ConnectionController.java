@@ -101,10 +101,7 @@ class ConnectionController {
         synchronized (WebUtils.getSessionMutex(session)) {
             receipt = receipts(session).get(id);
         }
-        if (receipt == null) {
-            response.setStatus(404);
-            return result(OrganisationConnections.State.RESTART, null, model);
-        }
+        if (receipt == null) return missingReceipt(response, model);
         return result(receipt.state(), receipt.attempt(), model);
     }
 
@@ -114,8 +111,13 @@ class ConnectionController {
         synchronized (WebUtils.getSessionMutex(session)) {
             receipt = receipts(session).get(id);
         }
-        if (receipt == null) return result(OrganisationConnections.State.RESTART, null, model);
+        if (receipt == null) return missingReceipt(response, model);
         return complete(receipt, session, response);
+    }
+
+    private String missingReceipt(HttpServletResponse response, Model model) {
+        response.setStatus(404);
+        return result(OrganisationConnections.State.RESTART, null, model);
     }
 
     private String complete(Receipt receipt, HttpSession session, HttpServletResponse response) {
