@@ -10,6 +10,24 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 : "${ACCESS_IMAGE:?set ACCESS_IMAGE to the local image under test}"
 
+archives=()
+for archive in target/sotto-access-*.jar; do
+    if [[ -f $archive ]]; then
+        archives+=("$archive")
+    fi
+done
+case "${#archives[@]}" in
+    0)
+        echo 'No local JAR matches target/sotto-access-*.jar. Run ./mvnw package first.' >&2
+        exit 1
+        ;;
+    1) ;;
+    *)
+        echo 'Multiple local JARs match target/sotto-access-*.jar. Keep only the JAR used to build the image.' >&2
+        exit 1
+        ;;
+esac
+
 cleanup() {
     local status=$?
     local cleanup_status=0
@@ -71,8 +89,6 @@ if [[ ${1:-} == --cloud ]]; then
     test "$("${compose[@]}" exec -T access printenv ACCESS_HISTORY_RETENTION)" = 90d
 fi
 "${compose[@]}" cp access:/opt/sotto-access/app.jar "$scratch/app.jar"
-archives=(target/sotto-access-*.jar)
-test "${#archives[@]}" -eq 1
 cmp "${archives[0]}" "$scratch/app.jar"
 jar tf "$scratch/app.jar" > "$scratch/contents"
 if grep -Eq '(^|/)(protocolgate/|testcontainers[^/]*\.jar|[^/]*\.(pem|p12|key)$)' "$scratch/contents"; then
