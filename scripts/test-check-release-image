@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Exercise release-image cleanup with a stub Docker command."""
+"""Exercise release-image validation and cleanup with a stub Docker command."""
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ CHECK_RELEASE_IMAGE = Path(__file__).resolve().with_name("check-release-image")
 DOCKER_STUB = """#!/usr/bin/env bash
 set -euo pipefail
 
-case "$1 $2" in
+case "${1-} ${2-}" in
     'network create') action=create ;;
     'network rm') action=remove ;;
     'compose --project-name')
@@ -20,13 +21,16 @@ case "$1 $2" in
             --services) action=config ;;
             -d) action=up ;;
             --volumes) action=down ;;
-            *) exit 99 ;;
+            *) action=unexpected ;;
         esac
         ;;
-    *) exit 99 ;;
+    *) action=unexpected ;;
 esac
 
 printf '%s\n' "$action" >> "$DOCKER_CALLS"
+if [[ $action == unexpected ]]; then
+    exit 99
+fi
 case "$SCENARIO $action" in
     'network-fails create') exit 42 ;;
     'cloud-config-fails config') printf 'unexpected-service\n' ;;
@@ -36,19 +40,31 @@ esac
 """
 
 
-class ReleaseImageCleanupTest(unittest.TestCase):
-    def check_cleanup(self, scenario, expected_status, expected_calls, *args):
+class ReleaseImageTest(unittest.TestCase):
+    def check_release_image(
+        self, scenario, expected_status, expected_calls, *args,
+        archives=("sotto-access-fixture.jar",), expected_error=None,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Path(directory)
+            scripts = fixture / "scripts"
+            scripts.mkdir()
+            check = scripts / CHECK_RELEASE_IMAGE.name
+            shutil.copyfile(CHECK_RELEASE_IMAGE, check)
+            target = fixture / "target"
+            target.mkdir()
+            for archive in archives:
+                (target / archive).touch()
             scratch_parent = fixture / "scratch"
             scratch_parent.mkdir()
             stub = fixture / "docker"
             stub.write_text(DOCKER_STUB, encoding="utf-8")
             stub.chmod(0o755)
             calls = fixture / "docker-calls"
+            calls.touch()
 
             result = subprocess.run(
-                ["bash", str(CHECK_RELEASE_IMAGE), *args],
+                ["bash", str(check), *args],
                 env={
                     **os.environ,
                     "ACCESS_IMAGE": "fixture-image",
@@ -65,15 +81,34 @@ class ReleaseImageCleanupTest(unittest.TestCase):
             self.assertEqual(result.returncode, expected_status, result.stderr)
             self.assertEqual(calls.read_text(encoding="utf-8").splitlines(), expected_calls)
             self.assertEqual(list(scratch_parent.iterdir()), [])
+            if expected_error is not None:
+                self.assertIn(expected_error, result.stderr)
+
+    def test_missing_local_jar_skips_docker(self):
+        for args in ((), ("--cloud",)):
+            with self.subTest(args=args):
+                self.check_release_image(
+                    "network-fails", 1, [], *args, archives=(),
+                    expected_error="No local JAR matches target/sotto-access-*.jar",
+                )
+
+    def test_multiple_local_jars_skip_docker(self):
+        for args in ((), ("--cloud",)):
+            with self.subTest(args=args):
+                self.check_release_image(
+                    "network-fails", 1, [], *args,
+                    archives=("sotto-access-fixture.jar", "sotto-access-previous.jar"),
+                    expected_error="Multiple local JARs match target/sotto-access-*.jar",
+                )
 
     def test_failed_network_creation_only_cleans_local_files(self):
-        self.check_cleanup("network-fails", 42, ["create"])
+        self.check_release_image("network-fails", 42, ["create"])
 
     def test_failed_cloud_config_check_only_cleans_local_files(self):
-        self.check_cleanup("cloud-config-fails", 1, ["config"], "--cloud")
+        self.check_release_image("cloud-config-fails", 1, ["config"], "--cloud")
 
     def test_failed_compose_teardown_still_cleans_network_and_local_files(self):
-        self.check_cleanup("compose-fails", 43, ["create", "up", "down", "remove"])
+        self.check_release_image("compose-fails", 43, ["create", "up", "down", "remove"])
 
 
 if __name__ == "__main__":
