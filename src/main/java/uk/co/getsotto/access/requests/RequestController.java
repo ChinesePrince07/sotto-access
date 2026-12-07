@@ -85,9 +85,19 @@ class RequestController {
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
-            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) {
+            @AuthenticationPrincipal SottoIdentity actor, Model model,
+            HttpServletRequest request, HttpServletResponse response) {
         if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        var page = requests.submit(actor, org, environment, reason);
+        AccessRequests.Page page;
+        try {
+            page = requests.submit(actor, org, environment, reason);
+        } catch (MetadataUnavailable failure) {
+            var destination = UriComponentsBuilder.fromPath(ENVIRONMENT);
+            if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
+            model.addAttribute("returnPath", destination.encode().buildAndExpand(org, environment).toUriString());
+            model.addAttribute("returnLabel", "Return to environment");
+            return message(request, response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
+        }
         if (page.open() != null) {
             response.setStatus(303);
             response.setHeader("Location", "/requests/" + page.open().id());
