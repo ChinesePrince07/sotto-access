@@ -11,7 +11,7 @@
     <h1 th:text="${heading}"></h1>
     <p th:text="${message}"></p>
     <p th:if="${retryRead}"><a href="">Retry this page</a></p>
-    <p th:if="${requestHistory}"><a th:href="@{${requestHistory}}">Return to request</a></p>
+    <p th:if="${returnPath}"><a th:href="@{${returnPath}}" th:text="${returnLabel}"></a></p>
     <a href="/">Sotto Access home</a>
 </main>
 </body>

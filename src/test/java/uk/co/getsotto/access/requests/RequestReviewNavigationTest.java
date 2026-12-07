@@ -181,6 +181,30 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage) throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var preview = catalogue + "/env/unpublish";
+        var query = "?page=" + cataloguePage;
+        doThrow(new MetadataUnavailable()).when(unpublication).confirm(owner, ORG, "env", 7L);
+        when(unpublication.preview(owner, ORG, "env")).thenReturn(new EnvironmentUnpublication.Preview("Payments", 8, 3, 1));
+
+        var html = mvc.perform(post(preview + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("Sotto is temporarily unavailable.", "Sotto Access home")
+                .doesNotContain("Retry this page", "Confirm unpublication");
+
+        var recovery = link(html, "Return to unpublication preview");
+        assertThat(recovery).isEqualTo(preview + query);
+        assertThat(page(recovery)).contains("name=\"version\" value=\"8\"",
+                "<dt>Pending requests</dt><dd>3</dd>", "href=\"" + catalogue + query + "\">Cancel</a>");
+        verify(unpublication).confirm(owner, ORG, "env", 7L);
+        verify(unpublication).preview(owner, ORG, "env");
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", "?page=2"})
     void confirmingUnpublicationReturnsToTheCataloguePage(String pageQuery) throws Exception {
         var owner = signIn("owner");

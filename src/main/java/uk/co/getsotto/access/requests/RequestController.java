@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.requests;
 
+import java.util.Map;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -16,8 +17,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
+import org.springframework.web.util.UriComponentsBuilder;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 
@@ -25,6 +28,7 @@ import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnava
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class RequestController {
     private static final String ENVIRONMENT = "/orgs/{org}/environments/{environment}";
+    private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
     private static final String QUEUE = "/orgs/{org}/reviews";
     private static final String HISTORY = "/requests/{id}";
     private static final String ACTIONS = HISTORY + "/actions";
@@ -45,7 +49,7 @@ class RequestController {
         return environmentPage(org, environment, requests.inspect(actor, org, environment), cataloguePage, model);
     }
 
-    @GetMapping(ENVIRONMENT + "/unpublish")
+    @GetMapping(UNPUBLISH)
     String previewUnpublication(@PathVariable String org, @PathVariable String environment, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
@@ -56,16 +60,26 @@ class RequestController {
         return "unpublish-environment";
     }
 
-    @PostMapping(path = ENVIRONMENT + "/unpublish", consumes = "application/x-www-form-urlencoded")
-    RedirectView unpublish(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
+    @PostMapping(path = UNPUBLISH, consumes = "application/x-www-form-urlencoded")
+    ModelAndView unpublish(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
             @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        unpublication.confirm(actor, org, environment, version);
+        try {
+            unpublication.confirm(actor, org, environment, version);
+        } catch (MetadataUnavailable failure) {
+            var preview = UriComponentsBuilder.fromPath(UNPUBLISH).queryParam("page", page)
+                    .encode().buildAndExpand(org, environment).toUriString();
+            return new ModelAndView("catalogue-message", Map.of(
+                    "heading", "Unpublish environment",
+                    "message", "Sotto is temporarily unavailable. Try again shortly.",
+                    "returnPath", preview,
+                    "returnLabel", "Return to unpublication preview"), HttpStatus.SERVICE_UNAVAILABLE);
+        }
         if (page > 1) redirect.addAttribute("page", page);
         redirect.addFlashAttribute("unpublished", true);
         var catalogue = new RedirectView("/orgs/" + org + "/environments", true);
         catalogue.setStatusCode(HttpStatus.SEE_OTHER);
-        return catalogue;
+        return new ModelAndView(catalogue);
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
@@ -117,7 +131,8 @@ class RequestController {
         try {
             requests.act(actor, id, decision);
         } catch (MetadataUnavailable failure) {
-            model.addAttribute("requestHistory", history);
+            model.addAttribute("returnPath", history);
+            model.addAttribute("returnLabel", "Return to request");
             return message(request, response, model, 503, "Sotto is temporarily unavailable.");
         }
         response.setStatus(303);
