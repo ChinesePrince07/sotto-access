@@ -13,14 +13,17 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.util.UriComponentsBuilder;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 @Controller
-@RequestMapping("/orgs/{org}/environments")
+@RequestMapping(CatalogueController.CATALOGUE)
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class CatalogueController {
+    static final String CATALOGUE = "/orgs/{org}/environments";
+    private static final String UNAVAILABLE_MESSAGE = "Sotto is temporarily unavailable. Try again shortly.";
     private final EnvironmentCatalogue catalogue;
 
     CatalogueController(EnvironmentCatalogue catalogue) { this.catalogue = catalogue; }
@@ -37,7 +40,20 @@ class CatalogueController {
     @PostMapping(consumes = "application/x-www-form-urlencoded")
     String publish(@PathVariable String org, @RequestParam String environment, @RequestParam String label,
             @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor,
-            Model model, HttpServletResponse response) throws Failure {
+            Model model, HttpServletResponse response) {
+        try {
+            return publishAndShowResult(org, environment, label, page, actor, model, response);
+        } catch (Failure | MetadataUnavailable failure) {
+            var destination = UriComponentsBuilder.fromPath(CATALOGUE);
+            if (page > 1) destination.queryParam("page", page);
+            model.addAttribute("returnPath", destination.encode().buildAndExpand(org).toUriString());
+            model.addAttribute("returnLabel", "Return to catalogue");
+            return error(response, model, 503, UNAVAILABLE_MESSAGE);
+        }
+    }
+
+    private String publishAndShowResult(String org, String environment, String label, int page,
+            SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
         try {
             catalogue.publish(actor, org, environment, label);
         } catch (EnvironmentCatalogue.InvalidInput | EnvironmentCatalogue.Missing | EnvironmentCatalogue.AlreadyPublished problem) {
@@ -65,7 +81,7 @@ class CatalogueController {
     @ExceptionHandler({Failure.class, MetadataUnavailable.class})
     String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
         model.addAttribute("retryRead", "GET".equals(request.getMethod()));
-        return error(response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
+        return error(response, model, 503, UNAVAILABLE_MESSAGE);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
