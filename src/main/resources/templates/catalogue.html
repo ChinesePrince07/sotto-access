@@ -12,7 +12,10 @@
     <h1>Requestable environments</h1>
     <p th:if="${unpublished}" role="status">Environment unpublished. All outstanding requests have been closed.</p>
     <p th:if="${catalogue.reviewer}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
-    <p th:if="${catalogue.entries.isEmpty()}">No published environments on this page.</p>
+    <p th:if="${catalogue.entries.isEmpty()}">
+        No published environments on this page.
+        <a th:if="${page > 2}" th:href="@{/orgs/{org}/environments(org=${org})}">Go to first page</a>
+    </p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
             <a th:href="${page > 1}

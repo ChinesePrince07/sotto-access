@@ -124,7 +124,30 @@ class CatalogueViewTest {
     void singlePageCatalogueSkipsPagination() throws Exception {
         var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).doesNotContain("aria-label=\"Catalogue pages\"", "<span>Page 1</span>");
+        assertThat(html).doesNotContain("aria-label=\"Catalogue pages\"", "<span>Page 1</span>", "Go to first page");
+    }
+
+    @Test
+    void emptyLaterCataloguePageLinksDirectlyToTheFirstPage() throws Exception {
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 6);
+
+        var html = mvc.perform(get(CATALOGUE).param("page", "6"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).containsSubsequence("No published environments on this page.",
+                "href=\"" + CATALOGUE + "\">Go to first page</a>",
+                "href=\"" + CATALOGUE + "?page=5\">Previous page</a>", "<span>Page 6</span>");
+    }
+
+    @Test
+    void emptySecondCataloguePageCanReturnWithPreviousPage() throws Exception {
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 2);
+
+        var html = mvc.perform(get(CATALOGUE).param("page", "2"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("href=\"" + CATALOGUE + "?page=1\">Previous page</a>")
+                .doesNotContain("Go to first page");
     }
 
     @ParameterizedTest
