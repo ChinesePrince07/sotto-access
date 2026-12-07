@@ -4,7 +4,7 @@ Install the [local build prerequisites](README.md#run-locally) and run `./mvnw v
 
 `./mvnw test` runs the unit test phase. `./mvnw verify` also runs the Failsafe integration tests in `ApplicationPostgresIT` against disposable PostgreSQL 16.16 using Testcontainers 2.0.5. Docker must be available to run them. The test output and `target/failsafe-reports` identify the database tests. The `protocol-gate` profile runs its cross-repository integration tests separately.
 
-Run `node --test src/test/js/request-link.test.mjs` with Node.js 22 or later to check request link feedback.
+Run `node --test src/test/js/*.test.mjs` with Node.js 22 or later to check connection setup and request link feedback.
 
 Add ordered SQL migrations under `src/main/resources/db/migration`. Keep applied migrations immutable so Flyway can validate them at startup.
 
