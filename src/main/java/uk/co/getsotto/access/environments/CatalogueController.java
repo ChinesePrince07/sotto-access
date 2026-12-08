@@ -3,6 +3,7 @@ package uk.co.getsotto.access.environments;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
@@ -23,7 +24,6 @@ import uk.co.getsotto.access.sotto.SottoClient.Failure;
 @ConditionalOnProperty(name = "access.connections.enabled", havingValue = "true")
 class CatalogueController {
     static final String CATALOGUE = "/orgs/{org}/environments";
-    private static final String UNAVAILABLE_MESSAGE = "Sotto is temporarily unavailable. Try again shortly.";
     private final EnvironmentCatalogue catalogue;
 
     CatalogueController(EnvironmentCatalogue catalogue) { this.catalogue = catalogue; }
@@ -43,12 +43,12 @@ class CatalogueController {
             Model model, HttpServletResponse response) {
         try {
             return publishAndShowResult(org, environment, label, page, actor, model, response);
-        } catch (Failure | MetadataUnavailable failure) {
+        } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
             var destination = UriComponentsBuilder.fromPath(CATALOGUE);
             if (page > 1) destination.queryParam("page", page);
             model.addAttribute("returnPath", destination.encode().buildAndExpand(org).toUriString());
             model.addAttribute("returnLabel", "Return to catalogue");
-            return error(response, model, 503, UNAVAILABLE_MESSAGE);
+            return unavailableError(response, model, failure);
         }
     }
 
@@ -79,10 +79,10 @@ class CatalogueController {
         return null;
     }
 
-    @ExceptionHandler({Failure.class, MetadataUnavailable.class})
-    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
+    @ExceptionHandler({Failure.class, MetadataUnavailable.class, DataAccessResourceFailureException.class})
+    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model, Exception failure) {
         model.addAttribute("retryRead", "GET".equals(request.getMethod()));
-        return error(response, model, 503, UNAVAILABLE_MESSAGE);
+        return unavailableError(response, model, failure);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
@@ -98,6 +98,13 @@ class CatalogueController {
     @ExceptionHandler(EnvironmentCatalogue.InvalidInput.class)
     String invalid(EnvironmentCatalogue.InvalidInput invalid, HttpServletResponse response, Model model) {
         return error(response, model, 400, invalid.getMessage());
+    }
+
+    private String unavailableError(HttpServletResponse response, Model model, Exception failure) {
+        String message = failure instanceof DataAccessResourceFailureException
+                ? "Sotto Access is temporarily unavailable. Try again shortly."
+                : "Sotto is temporarily unavailable. Try again shortly.";
+        return error(response, model, 503, message);
     }
 
     private String error(HttpServletResponse response, Model model, int status, String message) {
