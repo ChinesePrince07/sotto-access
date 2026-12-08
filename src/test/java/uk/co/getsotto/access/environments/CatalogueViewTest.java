@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.environments;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
@@ -58,7 +59,7 @@ class CatalogueViewTest {
                 .thenReturn(new OrganisationConnections.Member(owner.issuer(), ORG, null, membership));
         catalogue = spy(new EnvironmentCatalogue(connections, null, mock(TransactionTemplate.class)));
         doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 1);
-        doThrow(new EnvironmentCatalogue.AlreadyPublished()).when(catalogue).publish(owner, ORG, "published", "Payments");
+        doThrow(new EnvironmentCatalogue.AlreadyPublished(null)).when(catalogue).publish(owner, ORG, "published", "Payments");
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
 
@@ -69,6 +70,7 @@ class CatalogueViewTest {
         engine.setTemplateResolver(templates);
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
+        views.setCharacterEncoding(StandardCharsets.UTF_8.name());
         mvc = MockMvcBuilders.standaloneSetup(new CatalogueController(catalogue))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views)
@@ -223,6 +225,34 @@ class CatalogueViewTest {
 
         assertThat(html).contains("href=\"" + CATALOGUE + "/staging?page=2\"", ">Staging</a>",
                 "<span>Page 2</span>", "value=\"" + environment + "\"", "value=\"Payments\"");
+    }
+
+    @Test
+    void aPublicationConflictShowsTheCurrentLabelFromAnotherPage() throws Exception {
+        var existing = new EnvironmentCatalogue.Environment("published", "Payments & <staging>");
+        var other = new EnvironmentCatalogue.Environment("reporting", "Reporting");
+        doReturn(new EnvironmentCatalogue.Page(List.of(existing), true, true, true)).when(catalogue).list(owner, ORG, 1);
+        doReturn(new EnvironmentCatalogue.Page(List.of(other), true, false, true)).when(catalogue).list(owner, ORG, 2);
+        doThrow(new EnvironmentCatalogue.AlreadyPublished(existing.label()))
+                .when(catalogue).publish(owner, ORG, existing.id(), "Payments");
+
+        var firstPage = mvc.perform(get(CATALOGUE)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(firstPage).contains(">Payments &amp; &lt;staging&gt;</a>");
+
+        var conflict = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "published").param("label", "Payments").param("page", "2"))
+                .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
+        assertThat(conflict).contains("<span>Page 2</span>", ">Reporting</a>",
+                "This environment is already published as “Payments &amp; &lt;staging&gt;”.")
+                .doesNotContain("Payments & <staging>");
+        assertThat(input(conflict, "label")).contains("value=\"Payments\"");
+
+        when(membership.ownsEnvironment(existing.id())).thenReturn(true);
+        mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", existing.id()).param("label", existing.label()).param("page", "2"))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location", CATALOGUE + "/published?page=2"));
     }
 
     @Test

@@ -32,7 +32,13 @@ public class EnvironmentCatalogue {
     public record Environment(String id, String label) {}
     public record Page(List<Environment> entries, boolean canPublish, boolean hasNext, boolean reviewer) {}
     static final class Missing extends RuntimeException {}
-    static final class AlreadyPublished extends RuntimeException {}
+    static final class AlreadyPublished extends RuntimeException {
+        final String currentLabel;
+
+        AlreadyPublished(String currentLabel) {
+            this.currentLabel = currentLabel;
+        }
+    }
     enum Input { PAGE, ENVIRONMENT, LABEL }
 
     static final class InvalidInput extends RuntimeException {
@@ -86,7 +92,9 @@ public class EnvironmentCatalogue {
                     """, member.issuer(), member.org(), environment, label);
             if (published == 0) {
                 Environment existing = find(member, environment);
-                if (existing == null || !label.equals(existing.label())) throw new AlreadyPublished();
+                if (existing == null || !label.equals(existing.label())) {
+                    throw new AlreadyPublished(existing == null ? null : existing.label());
+                }
             }
         });
         return environment;
