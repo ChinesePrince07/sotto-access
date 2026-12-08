@@ -44,6 +44,7 @@ class RequestReviewNavigationTest {
     private static final String ORG = "test-org";
     private static final String QUEUE = "/orgs/" + ORG + "/reviews";
     private static final String STALE_REVIEW_NOTICE = "Access skipped your decision because the request had already changed.";
+    private static final String STALE_WITHDRAWAL_NOTICE = "Access skipped your withdrawal because the request had already changed.";
     private static final URI ENVIRONMENT = URI.create("https://sotto.test/app/orgs/test-org/environments/env");
     private static final URI MEMBERS = URI.create("https://sotto.test/app/orgs/test-org/members");
     private final UUID id = UUID.randomUUID();
@@ -151,6 +152,36 @@ class RequestReviewNavigationTest {
         var revisited = mvc.perform(get(requestPath).session(session)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(revisited).contains("<dd>Declined</dd>").doesNotContain(STALE_REVIEW_NOTICE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, Withdrawn", "false, Declined"})
+    void withdrawalOnlyShowsANoticeWhenTheRequestHasAlreadyChanged(boolean applied, String state) throws Exception {
+        var requester = signIn("requester");
+        var session = new MockHttpSession();
+        when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true), detail("Payments", state, true));
+        when(requests.act(requester, id, AccessRequests.Action.WITHDRAW)).thenReturn(applied);
+
+        var pending = mvc.perform(get(history).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(pending).contains("Withdraw request").doesNotContain(STALE_WITHDRAWAL_NOTICE);
+        mvc.perform(post(history + "/actions").session(session).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "withdraw"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", history));
+
+        var result = mvc.perform(get(history).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(result).contains("<dd>" + state + "</dd>", "<strong>" + state + "</strong>",
+                "href=\"/orgs/" + ORG + "/environments\">Requestable environments</a>")
+                .doesNotContain(STALE_REVIEW_NOTICE);
+        if (applied) {
+            assertThat(result).doesNotContain(STALE_WITHDRAWAL_NOTICE);
+        } else {
+            assertThat(result).contains("<p role=\"status\">" + STALE_WITHDRAWAL_NOTICE + "</p>");
+        }
+        var revisited = mvc.perform(get(history).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(revisited).doesNotContain(STALE_WITHDRAWAL_NOTICE);
     }
 
     @Test

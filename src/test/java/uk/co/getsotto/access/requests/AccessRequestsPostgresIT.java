@@ -243,8 +243,8 @@ class AccessRequestsPostgresIT {
         assertThat(approved.request().state()).isEqualTo("Approved");
         assertThat(approved.canWithdraw()).isTrue();
         assertThat(requests.queue(reviewer, org, 1).entries()).isEmpty();
-        requests.act(actor, id, WITHDRAW);
-        requests.act(actor, id, WITHDRAW);
+        assertThat(requests.act(actor, id, WITHDRAW)).isTrue();
+        assertThat(requests.act(actor, id, WITHDRAW)).isFalse();
         var withdrawn = requests.detail(reviewer, id);
         assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
         assertThat(withdrawn.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Withdrawn");
