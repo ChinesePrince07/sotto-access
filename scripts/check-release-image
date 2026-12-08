@@ -6,7 +6,7 @@ if (( $# > 1 )) || [[ -n ${1:-} && $1 != --cloud ]]; then
     exit 2
 fi
 
-root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 : "${ACCESS_IMAGE:?set ACCESS_IMAGE to the local image under test}"
 

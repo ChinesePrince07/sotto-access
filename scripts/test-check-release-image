@@ -64,10 +64,12 @@ class ReleaseImageTest(unittest.TestCase):
             calls.touch()
 
             result = subprocess.run(
-                ["bash", str(check), *args],
+                ["bash", str(check.relative_to(fixture)), *args],
+                cwd=fixture,
                 env={
                     **os.environ,
                     "ACCESS_IMAGE": "fixture-image",
+                    "CDPATH": ".",
                     "DOCKER_CALLS": str(calls),
                     "PATH": f"{fixture}{os.pathsep}{os.environ['PATH']}",
                     "SCENARIO": scenario,

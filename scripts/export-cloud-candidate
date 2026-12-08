@@ -6,7 +6,7 @@ if (( $# != 2 )); then
     exit 2
 fi
 
-root=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 output=$2
 image_id=$(docker image inspect --format '{{.Id}}' -- "$1")
 platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' -- "$image_id")
@@ -21,7 +21,7 @@ contract="$root/contracts/sotto/cloud"
 sotto_revision=$(cat "$contract/revision")
 contract_digest=$(shasum -a 256 "$contract/v1.openapi.yaml" | cut -d ' ' -f 1)
 mkdir -- "$output"
-output=$(cd -- "$output" && pwd -P)
+output=$(CDPATH='' cd -- "$output" && pwd -P)
 trap 'rm -rf -- "$output"' EXIT
 
 # Saving by ID binds the archive to the inspected image even if a tag is moved.
