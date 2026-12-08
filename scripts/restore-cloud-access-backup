@@ -29,11 +29,19 @@ def restore(uri):
     metadata = json.loads(subprocess.check_output(
         ["gcloud", "storage", "objects", "describe", "--raw", "--format=json", uri]
     ))
-    uploaded = datetime.fromisoformat(metadata["timeCreated"].replace("Z", "+00:00"))
+    if not isinstance(metadata, dict):
+        raise ValueError("Cloud Storage did not return an archive metadata object")
+    created = metadata.get("timeCreated")
+    try:
+        uploaded = datetime.fromisoformat(created.replace("Z", "+00:00")) if isinstance(created, str) else None
+    except ValueError:
+        uploaded = None
+    if uploaded is None or uploaded.tzinfo is None:
+        raise ValueError("Cloud Storage archive metadata requires a valid timeCreated timestamp with a time zone")
     require_current(uploaded)
-    generation = metadata["generation"]
+    generation = metadata.get("generation")
     if not isinstance(generation, str) or not re.fullmatch(r"[0-9]+", generation):
-        raise ValueError("The archive metadata did not identify one Cloud Storage generation")
+        raise ValueError("Cloud Storage archive metadata requires a valid generation identifier")
 
     with tempfile.TemporaryDirectory(prefix="access-restore-") as temporary:
         archive = Path(temporary) / "access.dump"
@@ -49,5 +57,5 @@ if __name__ == "__main__":
         if len(sys.argv) != 2:
             raise ValueError("Usage: restore-cloud-access-backup gs://bucket/access/YYYYMMDDTHHMMSSZ.dump")
         restore(sys.argv[1])
-    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as failure:
+    except (ValueError, OSError, subprocess.CalledProcessError) as failure:
         sys.exit(str(failure))
