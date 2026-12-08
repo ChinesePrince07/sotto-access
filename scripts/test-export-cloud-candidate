@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Exercise Cloud candidate export against a Git fixture and a stub Docker command."""
+
+import gzip
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+EXPORTER = Path(__file__).resolve().with_name("export-cloud-candidate")
+PIN = "1" * 40
+IMAGE_ID = "sha256:" + "2" * 64
+CONTRACT = b"openapi: 3.1.0\n"
+ARCHIVE = b"fixture archive\n"
+DOCKER_STUB = '''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import sys
+
+Path("docker-called").touch()
+args = sys.argv[1:]
+image = os.environ["SOTTO_FIXTURE_IMAGE"]
+if args[:3] == ["image", "inspect", "--format"]:
+    print({
+        "{{.Id}}": image,
+        "{{.Os}}/{{.Architecture}}": "linux/arm64",
+        '{{index .Config.Labels "org.opencontainers.image.revision"}}': os.environ["SOTTO_FIXTURE_REVISION"],
+    }[args[3]])
+elif args == ["image", "save", image]:
+    print("fixture archive")
+else:
+    sys.exit(f"Unexpected Docker command: {args}")
+'''
+
+
+class CloudCandidateExportTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.checkout = Path(directory.name)
+        self.git("init", "--quiet")
+        self.contract = self.checkout / "contracts/sotto/cloud"
+        self.contract.mkdir(parents=True)
+        (self.contract / "revision").write_text(PIN + "\n")
+        (self.contract / "v1.openapi.yaml").write_bytes(CONTRACT)
+        self.git("add", "contracts")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                 "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                 "commit", "--quiet", "-m", "record the fixture contract")
+        self.revision = self.git("rev-parse", "HEAD")
+
+        (self.checkout / "scripts").mkdir()
+        shutil.copy(EXPORTER, self.checkout / "scripts")
+        docker = self.checkout / "docker"
+        docker.write_text(DOCKER_STUB)
+        docker.chmod(0o700)
+        self.candidate = self.checkout / "candidate"
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.checkout, text=True).strip()
+
+    def export(self):
+        return subprocess.run(
+            ["scripts/export-cloud-candidate", "fixture", self.candidate.name], cwd=self.checkout,
+            env={**os.environ, "CDPATH": ".", "PATH": f"{self.checkout}{os.pathsep}{os.environ['PATH']}",
+                 "SOTTO_FIXTURE_REVISION": self.revision, "SOTTO_FIXTURE_IMAGE": IMAGE_ID},
+            capture_output=True, text=True,
+        )
+
+    def test_exports_the_recorded_contract_pair(self):
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.candidate / "candidate.json").read_text())
+        self.assertEqual(manifest, {
+            "access_revision": self.revision,
+            "sotto_revision": PIN,
+            "sotto_contract_sha256": sha256(CONTRACT).hexdigest(),
+            "access_image_id": IMAGE_ID,
+            "platform": "linux/arm64",
+        })
+        self.assertEqual(gzip.decompress((self.candidate / "access-image.tar.gz").read_bytes()), ARCHIVE)
+
+    def assert_contract_change_rejected(self):
+        result = self.export()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("The Cloud contract files must match the Access checkout revision", result.stderr)
+        self.assertFalse((self.checkout / "docker-called").exists())
+        self.assertFalse(self.candidate.exists())
+
+    def test_rejects_a_staged_pin_change(self):
+        (self.contract / "revision").write_text("3" * 40 + "\n")
+        self.git("add", "contracts/sotto/cloud/revision")
+        self.assert_contract_change_rejected()
+
+    def test_rejects_an_unstaged_contract_change(self):
+        (self.contract / "v1.openapi.yaml").write_bytes(CONTRACT + b"# local edit\n")
+        self.assert_contract_change_rejected()
+
+
+if __name__ == "__main__":
+    unittest.main()
