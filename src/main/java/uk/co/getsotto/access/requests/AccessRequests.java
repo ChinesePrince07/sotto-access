@@ -158,7 +158,7 @@ class AccessRequests {
         }
     }
 
-    void act(SottoIdentity actor, UUID id, Action action) {
+    boolean act(SottoIdentity actor, UUID id, Action action) {
         var ref = reference(actor, id);
         Member member = memberForRequest(actor, ref.org());
         boolean mine = ref.requester().equals(actor.userId());
@@ -167,7 +167,7 @@ class AccessRequests {
         var policy = eligibility(actor, ref.org(), member.activeAttempt());
         requireEligibility(action == Action.WITHDRAW ? policy.withdrawOwn() : policy.review());
 
-        transaction.executeWithoutResult(tx -> {
+        return transaction.execute(tx -> {
             // Reconnects invalidate the role check. Competing decisions must see the winning request state.
             String state = db.query("""
                     SELECT r.state FROM access_requests r JOIN available_organisation_connections c USING (issuer, org_id)
@@ -175,12 +175,13 @@ class AccessRequests {
                     FOR SHARE OF c FOR UPDATE OF r
                     """, rs -> rs.next() ? rs.getString(1) : null, id, member.issuer(), member.org(), ref.requester(), member.activeAttempt());
             if (state == null) throw new Missing();
-            if (!action.accepts(state)) return;
+            if (!action.accepts(state)) return false;
             db.update("UPDATE access_requests SET state = ? WHERE id = ?", action.outcome, id);
             db.update("""
                     INSERT INTO request_history (request_id, state, actor_id, recorded_at)
                     VALUES (?, ?, ?, clock_timestamp())
                     """, id, action.outcome, actor.userId());
+            return true;
         });
     }
 

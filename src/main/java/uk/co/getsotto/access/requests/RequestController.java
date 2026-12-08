@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.View;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -162,7 +163,7 @@ class RequestController {
     @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor,
-            HttpServletRequest request, HttpServletResponse response, Model model) {
+            HttpServletRequest request, HttpServletResponse response, Model model, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
             case "approve" -> AccessRequests.Action.APPROVE;
@@ -172,15 +173,17 @@ class RequestController {
         };
         var history = "/requests/" + id + (page > 1 ? "?page=" + page : "");
         try {
-            requests.act(actor, id, decision);
+            boolean applied = requests.act(actor, id, decision);
+            if (!applied && decision != AccessRequests.Action.WITHDRAW) {
+                redirect.addFlashAttribute("staleReviewDecision", true);
+            }
         } catch (MetadataUnavailable failure) {
             model.addAttribute("returnPath", history);
             model.addAttribute("returnLabel", "Return to request");
             return message(request, response, model, 503, "Sotto is temporarily unavailable.");
         }
-        response.setStatus(303);
-        response.setHeader("Location", history);
-        return null;
+        request.setAttribute(View.RESPONSE_STATUS_ATTRIBUTE, HttpStatus.SEE_OTHER);
+        return "redirect:" + history;
     }
 
     @GetMapping(HISTORY)
