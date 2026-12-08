@@ -173,9 +173,11 @@ class RequestController {
         };
         var history = "/requests/" + id + (page > 1 ? "?page=" + page : "");
         try {
-            boolean applied = requests.act(actor, id, decision);
-            if (!applied && decision != AccessRequests.Action.WITHDRAW) {
-                redirect.addFlashAttribute("staleReviewDecision", true);
+            if (!requests.act(actor, id, decision)) {
+                String notice = decision == AccessRequests.Action.WITHDRAW
+                        ? "Access skipped your withdrawal because the request had already changed."
+                        : "Access skipped your decision because the request had already changed.";
+                redirect.addFlashAttribute("requestActionNotice", notice);
             }
         } catch (MetadataUnavailable failure) {
             model.addAttribute("returnPath", history);

@@ -10,7 +10,7 @@
 <body>
 <main>
     <h1 th:text="${detail.request.label}"></h1>
-    <p th:if="${staleReviewDecision}" role="status">Access skipped your decision because the request had already changed.</p>
+    <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
     <dl>
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
