@@ -56,10 +56,11 @@
             <p th:if="${event.closureReason != null}" th:text="${event.closureReason}"></p>
         </li>
     </ol>
-    <p>You and current admins and owners of this organisation can open this link.</p>
+    <p>You and current admins and owners of this organisation can open the
+        <a id="direct-request-link" th:href="@{/requests/{id}(id=${id})}">direct request link</a>.</p>
     <button id="copy-request" type="button" hidden>Copy request link</button>
     <span id="copy-result" role="status"></span>
-    <noscript>Copy the address from your browser to share the request.</noscript>
+    <noscript>Copy the address of the direct request link above to share the request.</noscript>
 </main>
 </body>
 </html>
