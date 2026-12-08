@@ -180,6 +180,24 @@ class RequestReviewNavigationTest {
         assertThat(page(preview)).contains("href=\"" + catalogue + "?page=1\">Cancel</a>");
     }
 
+    @Test
+    void unpublicationPreviewsDistinguishEnvironmentsWithTheSameLabel() throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var live = "payments-live";
+        var test = "payments-test-" + "t".repeat(114);
+        var preview = new EnvironmentUnpublication.Preview("Payments", 1, 0, 0);
+        when(unpublication.preview(owner, ORG, live)).thenReturn(preview);
+        when(unpublication.preview(owner, ORG, test)).thenReturn(preview);
+
+        for (var environment : List.of(live, test)) {
+            var target = catalogue + "/" + environment + "/unpublish?page=2";
+            assertThat(page(target)).containsSubsequence("<h1>Unpublish Payments?</h1>",
+                    "<dt>Sotto environment ID</dt>", ">" + environment + "</dd>",
+                    "action=\"" + target + "\"", "Confirm unpublication</button>");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage) throws Exception {
