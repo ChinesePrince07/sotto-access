@@ -48,12 +48,26 @@ class CloudBackupRestoreTest(unittest.TestCase):
 
     @patch("subprocess.check_output")
     @patch("subprocess.run")
-    def test_rejects_an_expired_or_unversioned_object_before_download(self, run, describe):
-        for metadata in [
-            {"timeCreated": (now - timedelta(days=30)).isoformat(), "generation": "12"},
-            {"timeCreated": now.isoformat(), "generation": "*"},
+    def test_rejects_an_expired_object_before_download(self, run, describe):
+        describe.return_value = json.dumps({"timeCreated": (now - timedelta(days=30)).isoformat(), "generation": "12"})
+        with self.assertRaisesRegex(ValueError, "outside the 30 day restore window"):
+            restore_cloud(uri(now))
+        run.assert_not_called()
+
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
+    def test_identifies_invalid_metadata_before_download(self, run, describe):
+        for metadata, field in [
+            ({"generation": "12"}, "timeCreated"),
+            ({"timeCreated": None, "generation": "12"}, "timeCreated"),
+            ({"timeCreated": "invalid", "generation": "12"}, "timeCreated"),
+            ({"timeCreated": now.replace(tzinfo=None).isoformat(), "generation": "12"}, "timeCreated"),
+            ({"timeCreated": now.isoformat()}, "generation"),
+            ({"timeCreated": now.isoformat(), "generation": "*"}, "generation"),
+            ({"timeCreated": now.isoformat(), "generation": 12}, "generation"),
+            ([], "metadata object"),
         ]:
-            with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+            with self.subTest(metadata=metadata), self.assertRaisesRegex(ValueError, f"Cloud Storage.*{field}"):
                 describe.return_value = json.dumps(metadata)
                 restore_cloud(uri(now))
         run.assert_not_called()
