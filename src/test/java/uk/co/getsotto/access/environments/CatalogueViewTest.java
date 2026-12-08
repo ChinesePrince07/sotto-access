@@ -17,6 +17,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
@@ -26,30 +27,35 @@ import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnava
 import uk.co.getsotto.access.sotto.ConnectionApi;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class CatalogueViewTest {
     private static final String ORG = "test-org";
     private static final String CATALOGUE = "/orgs/" + ORG + "/environments";
+    private static final String ENVIRONMENT_ERROR = "Enter a Sotto environment ID or a link for this organisation on the connected Sotto instance.";
     private final SottoIdentity owner = new SottoIdentity("https://sotto.test/integrations/access/oidc", "owner");
+    private final ConnectionApi.Membership membership = mock(ConnectionApi.Membership.class);
     private EnvironmentCatalogue catalogue;
     private MockMvc mvc;
 
     @BeforeEach
     void configureViews() throws Exception {
         var connections = mock(OrganisationConnections.class);
-        var membership = mock(ConnectionApi.Membership.class);
         when(membership.role()).thenReturn(ConnectionApi.Role.OWNER);
         when(connections.requireMember(ORG, owner))
                 .thenReturn(new OrganisationConnections.Member(owner.issuer(), ORG, null, membership));
-        catalogue = spy(new EnvironmentCatalogue(connections, null, null));
+        catalogue = spy(new EnvironmentCatalogue(connections, null, mock(TransactionTemplate.class)));
         doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 1);
         doThrow(new EnvironmentCatalogue.AlreadyPublished()).when(catalogue).publish(owner, ORG, "published", "Payments");
         SecurityContextHolder.getContext().setAuthentication(
@@ -187,12 +193,47 @@ class CatalogueViewTest {
     }
 
     @Test
-    void initialFormOnlyDescribesTheLabelHelp() throws Exception {
+    void initialFormOffersBothEnvironmentFormatsAndDescribesTheLabelHelp() throws Exception {
         var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
+        assertThat(html).contains("Sotto environment ID or link");
         assertThat(input(html, "label")).contains("aria-describedby=\"label-help\"");
-        assertThat(input(html, "environment")).doesNotContain("aria-describedby=");
+        assertThat(input(html, "environment")).doesNotContain("aria-describedby=", "maxlength=");
         assertThat(html).doesNotContain("aria-invalid=", "id=\"publication-error\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "staging",
+            "https://sotto.test/app/orgs/test-org/environments/staging",
+            " https://SOTTO.test:443/app/orgs/test-org/environments/staging?tab=history#latest "
+    })
+    void publishingAnIdOrEnvironmentLinkUsesTheSameEnvironment(String environment) throws Exception {
+        when(membership.ownsEnvironment("staging")).thenReturn(true);
+
+        mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", environment).param("label", "Staging"))
+                .andExpect(status().isSeeOther())
+                .andExpect(header().string("Location", CATALOGUE + "/staging"));
+        verify(membership).ownsEnvironment("staging");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://other.test/app/orgs/test-org/environments/staging",
+            "https://sotto.test:8443/app/orgs/test-org/environments/staging",
+            "http://sotto.test/app/orgs/test-org/environments/staging",
+            "https://sotto.test/app/orgs/other-org/environments/staging",
+            "https://sotto.test/app/orgs/test-org/members"
+    })
+    void rejectsLinksOutsideTheConnectedOrganisationEnvironmentPages(String environment) throws Exception {
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", environment).param("label", "Staging"))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<p id=\"publication-error\" role=\"alert\">" + ENVIRONMENT_ERROR + "</p>");
+        assertThat(input(html, "environment")).contains("value=\"" + environment + "\"", "aria-invalid=\"true\"");
+        verify(membership, never()).ownsEnvironment(anyString());
     }
 
     @ParameterizedTest
@@ -214,7 +255,7 @@ class CatalogueViewTest {
     private static Stream<Arguments> rejectedInputs() {
         return Stream.of(
                 Arguments.of("invalid id", "Payments", 400, "environment", "publication-error",
-                        "Enter a valid Sotto environment ID."),
+                        ENVIRONMENT_ERROR),
                 Arguments.of("env", "x".repeat(121), 400, "label", "publication-error label-help",
                         "Enter a display label of 1 to 120 characters on one line."),
                 Arguments.of("missing", "Payments", 400, "environment", "publication-error",

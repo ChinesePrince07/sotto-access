@@ -54,8 +54,9 @@ class CatalogueController {
 
     private String publishAndShowResult(String org, String environment, String label, int page,
             SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
+        String environmentId;
         try {
-            catalogue.publish(actor, org, environment, label);
+            environmentId = catalogue.publish(actor, org, environment, label);
         } catch (EnvironmentCatalogue.InvalidInput | EnvironmentCatalogue.Missing | EnvironmentCatalogue.AlreadyPublished problem) {
             String view = catalogue(org, page, actor, model);
             String message = switch (problem) {
@@ -67,12 +68,12 @@ class CatalogueController {
             var input = problem instanceof EnvironmentCatalogue.InvalidInput invalid
                     ? invalid.input : EnvironmentCatalogue.Input.ENVIRONMENT;
             model.addAttribute("invalidInput", input.name());
-            model.addAttribute("enteredId", environment);
+            model.addAttribute("enteredEnvironment", environment);
             model.addAttribute("enteredLabel", label);
             response.setStatus(problem instanceof EnvironmentCatalogue.AlreadyPublished ? 409 : 400);
             return view;
         }
-        var destination = "/orgs/" + org + "/environments/" + environment;
+        var destination = "/orgs/" + org + "/environments/" + environmentId;
         response.setStatus(303);
         response.setHeader("Location", page > 1 ? destination + "?page=" + page : destination);
         return null;

@@ -30,15 +30,19 @@ class EnvironmentCataloguePostgresIT {
             source.setSchema("access");
             var db = new JdbcTemplate(source);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-            var connections = mock(OrganisationConnections.class, withSettings().useConstructor("issuer", db, tx, null, null, false));
+            var alice = new SottoIdentity("https://sotto.test:8443/integrations/access/oidc", "alice");
+            var connections = mock(OrganisationConnections.class, withSettings().useConstructor(alice.issuer(), db, tx, null, null, false));
             doCallRealMethod().when(connections).lockActive(any());
             var catalogue = new EnvironmentCatalogue(connections, db, tx);
-            var alice = new SottoIdentity("issuer", "alice");
             var member = authorised(db, connections, alice, "team");
             when(member.ownsEnvironment("env")).thenReturn(true);
             try (var pool = Executors.newFixedThreadPool(2)) {
-                Callable<Void> publish = () -> { catalogue.publish(alice, "team", "env", "Payments staging"); return null; };
-                for (var result : pool.invokeAll(List.of(publish, publish))) result.get();
+                Callable<String> publishId = () -> catalogue.publish(alice, "team", "env", "Payments staging");
+                Callable<String> publishLink = () -> catalogue.publish(alice, "team",
+                        "https://sotto.test:8443/app/orgs/team/environments/env", "Payments staging");
+                for (var result : pool.invokeAll(List.of(publishId, publishLink))) {
+                    assertThat(result.get()).isEqualTo("env");
+                }
             }
             assertThat(db.queryForObject("SELECT count(*) FROM environment_publications", Integer.class)).isOne();
             assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "Different label"))
@@ -49,7 +53,7 @@ class EnvironmentCataloguePostgresIT {
                 assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", invalid))
                         .isInstanceOf(EnvironmentCatalogue.InvalidInput.class);
             }
-            for (var tenant : List.of(new SottoIdentity("issuer", "bob"), new SottoIdentity("other-issuer", "alice"))) {
+            for (var tenant : List.of(new SottoIdentity(alice.issuer(), "bob"), new SottoIdentity("other-issuer", "alice"))) {
                 String org = tenant.issuer().equals(alice.issuer()) ? "other-team" : "team";
                 var other = authorised(db, connections, tenant, org);
                 when(other.ownsEnvironment("env")).thenReturn(true);
