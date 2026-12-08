@@ -53,7 +53,10 @@ p {
     resize: vertical;
 }
 
+.reason, .environment-id {
+    overflow-wrap: anywhere;
+}
+
 .reason {
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
 }
