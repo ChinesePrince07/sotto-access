@@ -122,6 +122,19 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void requestFromTheSecondReviewPageOffersADirectLinkWithoutJavascript() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Pending", false));
+
+        var rendered = page(history + "?page=2");
+
+        assertThat(rendered).contains(
+                "<a id=\"direct-request-link\" href=\"" + history + "\">direct request link</a>",
+                "<noscript>Copy the address of the direct request link above to share the request.</noscript>",
+                "href=\"" + QUEUE + "?page=2\">Review queue</a>");
+    }
+
+    @Test
     void anApprovalFromAnOldTabExplainsTheRecordedDeclineOnce() throws Exception {
         var reviewer = signIn("reviewer");
         var session = new MockHttpSession();

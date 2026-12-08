@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const script = new URL("../../main/resources/static/js/request-link.js", import.meta.url);
 const source = readFileSync(script, "utf8");
 const copied = "Request link copied.";
-const manualCopy = "Copy the address from your browser to share the request.";
+const manualCopy = "Copy the address of the direct request link above to share the request.";
 const requestUrl = "https://access.example.test/requests/example";
 const location = new URL(requestUrl + "?page=2");
 
@@ -22,6 +22,7 @@ function loadCopyButton(writeText, { buttonId = "copy-request", pageLocation = l
                 click = handler;
             }
         },
+        "direct-request-link": { href: requestUrl },
         "copy-result": status
     };
     runInNewContext(source, {
@@ -54,7 +55,7 @@ for (const [outcome, settleLatest, settleEarlier, expected] of [
     });
 }
 
-test("a failed copy gives manual instructions and a retry can succeed", async () => {
+test("a failed request copy points to the direct link and a retry can succeed", async () => {
     const first = Promise.withResolvers();
     const retry = Promise.withResolvers();
     const pending = [first.promise, retry.promise];
