@@ -84,6 +84,12 @@ if [[ "$callback_scheme" == https ]]; then
     cmp "$contract/v1.openapi.yaml" "$sotto_checkout/contracts/access/v1.openapi.yaml"
 fi
 
+if ! caddy_modules=$("$caddy" list-modules) || ! grep -Fxq 'http.handlers.rate_limit' <<<"$caddy_modules"; then
+    printf 'Caddy binary %s must provide http.handlers.rate_limit. See docs/protocol-gate.md#run-locally for build instructions.\n' \
+        "$caddy" >&2
+    exit 2
+fi
+
 target_dir=${CARGO_TARGET_DIR:-"$sotto_checkout/target"}
 mkdir -p -- "$target_dir"
 target_dir=$(cd -- "$target_dir" && pwd -P)
