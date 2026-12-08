@@ -1,20 +1,27 @@
 package uk.co.getsotto.access.organisations;
 
+import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
+import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 import uk.co.getsotto.access.sotto.SottoClient.Kind;
 
@@ -44,8 +51,39 @@ class ConnectionSetupViewTest {
         var views = new ThymeleafViewResolver();
         views.setTemplateEngine(engine);
         mvc = MockMvcBuilders.standaloneSetup(new ConnectionController(connections))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setViewResolvers(views).build();
         views.setApplicationContext(mvc.getDispatcherServlet().getWebApplicationContext());
+    }
+
+    @AfterEach
+    void clearIdentity() {
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void organisationConnectionCheckCanBeRetriedAfterADatabaseOutage() throws Exception {
+        var actor = new SottoIdentity("https://sotto.test/integrations/access/oidc", "member");
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(actor, null, List.of()));
+        var path = "/orgs/team/connection";
+        var session = new MockHttpSession();
+        var failure = new CannotGetJdbcConnectionException("fixture database connection failure");
+        when(connections.forMember("team", actor)).thenCallRealMethod();
+        when(connections.requireMember("team", actor)).thenThrow(failure)
+                .thenReturn(new OrganisationConnections.Member(actor.issuer(), "team", UUID.randomUUID(), null));
+
+        var unavailable = mvc.perform(get(path).session(session)).andExpect(status().isServiceUnavailable())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(unavailable).contains("The connection is temporarily unavailable.",
+                "<a href=\"\">Retry connection check</a>")
+                .doesNotContain("Requestable environments", failure.getMessage());
+
+        var recovered = mvc.perform(get(path).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(recovered).contains("Connected to Sotto.",
+                "href=\"/orgs/team/environments\">Requestable environments</a>")
+                .doesNotContain("Retry connection check");
     }
 
     @ParameterizedTest

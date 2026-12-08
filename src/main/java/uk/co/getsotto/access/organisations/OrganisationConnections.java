@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.annotation.Transactional;
@@ -208,7 +209,7 @@ public class OrganisationConnections {
             return State.ACTIVE;
         } catch (AccessDeniedException denied) {
             return State.FORBIDDEN;
-        } catch (MetadataUnavailable failure) {
+        } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             return State.UNAVAILABLE;
         }
     }
