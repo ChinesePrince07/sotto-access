@@ -38,8 +38,8 @@
         <p id="publication-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
         <form method="post" th:action="@{/orgs/{org}/environments(org=${org})}" class="publication">
             <input type="hidden" name="page" th:value="${page}">
-            <label>Sotto environment ID
-                <input name="environment" required maxlength="128" th:value="${enteredId}"
+            <label>Sotto environment ID or link
+                <input name="environment" required th:value="${enteredEnvironment}"
                        th:aria-invalid="${invalidEnvironment ? 'true' : null}"
                        th:aria-describedby="${invalidEnvironment ? 'publication-error' : null}">
             </label>

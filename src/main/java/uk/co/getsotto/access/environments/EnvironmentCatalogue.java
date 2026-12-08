@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.environments;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -64,13 +65,11 @@ public class EnvironmentCatalogue {
         });
     }
 
-    void publish(SottoIdentity actor, String org, String environment, String suppliedLabel) throws Failure {
+    String publish(SottoIdentity actor, String org, String suppliedEnvironment, String suppliedLabel) throws Failure {
         if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
-        if (!ConnectionApi.identifier(environment)) {
-            throw new InvalidInput(Input.ENVIRONMENT, "Enter a valid Sotto environment ID.");
-        }
+        String environment = publicationEnvironment(member, suppliedEnvironment);
         String label = validateLabel(suppliedLabel);
         if (!member.scope().ownsEnvironment(environment)) throw new Missing();
 
@@ -90,6 +89,38 @@ public class EnvironmentCatalogue {
                 if (existing == null || !label.equals(existing.label())) throw new AlreadyPublished();
             }
         });
+        return environment;
+    }
+
+    private static String publicationEnvironment(Member member, String supplied) {
+        String input = supplied == null ? "" : supplied.strip();
+        if (ConnectionApi.identifier(input)) return input;
+        String id = linkedEnvironmentId(member, input);
+        if (ConnectionApi.identifier(id)) return id;
+        throw new InvalidInput(Input.ENVIRONMENT,
+                "Enter a Sotto environment ID or a link for this organisation on the connected Sotto instance.");
+    }
+
+    private static String linkedEnvironmentId(Member member, String input) {
+        URI link;
+        try {
+            link = URI.create(input);
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+        URI issuer = URI.create(member.issuer());
+        if (!"https".equalsIgnoreCase(link.getScheme()) || link.getHost() == null
+                || !link.getHost().equalsIgnoreCase(issuer.getHost()) || httpsPort(link) != httpsPort(issuer)
+                || link.getRawUserInfo() != null) {
+            return null;
+        }
+        String prefix = "/app/orgs/" + member.org() + "/environments/";
+        String path = link.getRawPath();
+        return path.startsWith(prefix) ? path.substring(prefix.length()) : null;
+    }
+
+    private static int httpsPort(URI uri) {
+        return uri.getPort() < 0 ? 443 : uri.getPort();
     }
 
     private Environment find(Member member, String environment) {

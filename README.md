@@ -109,11 +109,10 @@ matching keyring and restart Access to resume.
 ## Publish and discover environments
 
 Open **Requestable environments** on the organisation connection page. A current
-Sotto owner or admin can enter an environment ID and the label members should see,
-such as **Payments staging**. Use the final ID segment of an existing Sotto
-`/app/orgs/{org_id}/environments/{env_id}` link. To find it from the vault,
-open the browser’s Network panel and select the environment in Sotto. Its
-`GET /environments/{env_id}/grant` request contains the ID in the path.
+Sotto owner or admin can paste the environment link from the connected Sotto
+instance or enter the environment ID. Use a link for the same organisation with
+the path `/app/orgs/{org_id}/environments/{env_id}`. Enter the label members
+should see, such as **Payments staging**.
 
 Choose **Publish environment**. Access verifies ownership with Sotto and opens
 the published page. Share its address with a teammate. The link restores the
