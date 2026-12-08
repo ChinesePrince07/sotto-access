@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
@@ -90,6 +91,38 @@ class CatalogueViewTest {
         assertThat(html).contains("<title>Requestable environments · Sotto Access</title>",
                 "<h1>Requestable environments</h1>", "Sotto is temporarily unavailable.",
                 "<a href=\"\">Retry this page</a>");
+    }
+
+    @Test
+    void aDatabaseOutageLetsTheMemberRetryTheCataloguePage() throws Exception {
+        var failure = new CannotGetJdbcConnectionException("fixture database connection failure");
+        var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
+        doThrow(failure).doReturn(new EnvironmentCatalogue.Page(entries, true, false, true))
+                .when(catalogue).list(owner, ORG, 2);
+        var path = CATALOGUE + "?page=2";
+
+        var unavailable = mvc.perform(get(path)).andExpect(status().isServiceUnavailable())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(unavailable).contains("<h1>Requestable environments</h1>",
+                "Sotto Access is temporarily unavailable.", "<a href=\"\">Retry this page</a>")
+                .doesNotContain(failure.getMessage(), "Publish environment");
+
+        var recovered = mvc.perform(get(path)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(recovered).contains("<span>Page 2</span>", ">Staging</a>").doesNotContain("Retry this page");
+    }
+
+    @Test
+    void aDatabaseOutageDuringPublicationLinksBackToTheCataloguePage() throws Exception {
+        var failure = new CannotGetJdbcConnectionException("fixture database connection failure");
+        doThrow(failure).when(catalogue).publish(owner, ORG, "staging", "Staging");
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "staging").param("label", "Staging").param("page", "2"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("Sotto Access is temporarily unavailable.",
+                "href=\"" + CATALOGUE + "?page=2\">Return to catalogue</a>")
+                .doesNotContain(failure.getMessage(), "Retry this page", "Publish environment");
     }
 
     @ParameterizedTest
