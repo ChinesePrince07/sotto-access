@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-runner=$(cd -- "$(dirname -- "$0")" && pwd -P)/run-protocol-gate
+runner=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/run-protocol-gate
 scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 stderr="$scratch_dir/stderr"
@@ -62,5 +62,15 @@ expect_error 2 "Sotto checkout argument $checkout/subdirectory must point to the
     "$checkout/subdirectory" "$caddy_fixture"
 ln -s "$checkout" "$scratch_dir/checkout-link"
 expect_error 2 'Use a clean Sotto checkout at' "$scratch_dir/checkout-link" "$caddy_fixture"
+
+(
+    cd -- "$(dirname -- "$runner")/.."
+    runner=scripts/run-protocol-gate
+    export CDPATH=.
+    expect_error 2 "Use a clean Sotto checkout at $(cat contracts/sotto/revision)." \
+        --application "$checkout" "$caddy_fixture"
+    expect_error 2 "Use a clean Sotto checkout at $(cat contracts/sotto/cloud/revision)." \
+        --cloud "$checkout" "$caddy_fixture"
+)
 
 printf 'Protocol gate prerequisite checks passed.\n'
