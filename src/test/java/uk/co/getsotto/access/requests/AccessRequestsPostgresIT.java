@@ -285,7 +285,8 @@ class AccessRequestsPostgresIT {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         authorise(reviewer, ConnectionApi.Role.ADMIN);
         UUID first = requests.submit(actor, org, "env", null).open().id();
-        race(first, () -> requests.act(reviewer, first, APPROVE), () -> requests.act(reviewer, first, DECLINE));
+        var reviews = race(first, () -> requests.act(reviewer, first, APPROVE), () -> requests.act(reviewer, first, DECLINE));
+        assertThat(reviews).containsExactlyInAnyOrder(true, false);
         var decided = requests.detail(actor, first);
         assertThat(decided.request().state()).isIn("Approved", "Declined");
         assertThat(decided.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", decided.request().state());
@@ -299,7 +300,7 @@ class AccessRequestsPostgresIT {
                 List.of("Pending", "Withdrawn"), List.of("Pending", "Approved", "Withdrawn"));
     }
 
-    private void race(UUID id, Runnable first, Runnable second) throws Exception {
+    private List<Boolean> race(UUID id, Callable<Boolean> first, Callable<Boolean> second) throws Exception {
         try (var workers = Executors.newFixedThreadPool(2); var blocker = source.getConnection()) {
             blocker.setAutoCommit(false);
             try (var lock = blocker.prepareStatement("SELECT id FROM access_requests WHERE id = ? FOR UPDATE")) {
@@ -321,8 +322,7 @@ class AccessRequestsPostgresIT {
                 } finally {
                     blocker.rollback();
                 }
-                left.get(10, TimeUnit.SECONDS);
-                right.get(10, TimeUnit.SECONDS);
+                return List.of(left.get(10, TimeUnit.SECONDS), right.get(10, TimeUnit.SECONDS));
             }
         }
     }

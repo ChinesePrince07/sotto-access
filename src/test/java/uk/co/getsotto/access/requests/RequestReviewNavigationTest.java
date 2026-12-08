@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -42,6 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RequestReviewNavigationTest {
     private static final String ORG = "test-org";
     private static final String QUEUE = "/orgs/" + ORG + "/reviews";
+    private static final String STALE_REVIEW_NOTICE = "Access skipped your decision because the request had already changed.";
     private static final URI ENVIRONMENT = URI.create("https://sotto.test/app/orgs/test-org/environments/env");
     private static final URI MEMBERS = URI.create("https://sotto.test/app/orgs/test-org/members");
     private final UUID id = UUID.randomUUID();
@@ -93,6 +95,7 @@ class RequestReviewNavigationTest {
         var queueLink = "href=\"" + queuePath + "\">Review queue</a>";
         when(requests.detail(reviewer, id)).thenReturn(
                 detail("Payments", "Pending", false), detail("Payments", state, false));
+        when(requests.act(reviewer, id, decision)).thenReturn(true);
         when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
         var pending = page(requestPath);
@@ -108,12 +111,46 @@ class RequestReviewNavigationTest {
         verify(requests).act(reviewer, id, decision);
 
         var decided = page(redirect.getHeader("Location"));
-        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request");
+        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", STALE_REVIEW_NOTICE);
         if (decision == AccessRequests.Action.APPROVE) {
             assertThat(decided).contains("href=\"" + ENVIRONMENT + "\">Open environment in Sotto</a>");
         }
         assertThat(page(queuePath)).contains("<h1>Review queue</h1>");
         verify(requests).queue(reviewer, ORG, queuePage);
+    }
+
+    @Test
+    void anApprovalFromAnOldTabExplainsTheRecordedDeclineOnce() throws Exception {
+        var reviewer = signIn("reviewer");
+        var session = new MockHttpSession();
+        var requestPath = history + "?page=2";
+        var actionPath = history + "/actions?page=2";
+        var pending = detail("Payments", "Pending", false);
+        var declined = detail("Payments", "Declined", false);
+        when(requests.detail(reviewer, id)).thenReturn(pending, pending, declined);
+        when(requests.act(reviewer, id, AccessRequests.Action.DECLINE)).thenReturn(true);
+        when(requests.act(reviewer, id, AccessRequests.Action.APPROVE)).thenReturn(false);
+
+        for (int tab = 0; tab < 2; tab++) {
+            var html = mvc.perform(get(requestPath).session(session)).andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(html).contains("Approve request", "Decline request");
+        }
+
+        mvc.perform(post(actionPath).session(session).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "decline"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
+        mvc.perform(post(actionPath).session(session).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "approve"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
+
+        var result = mvc.perform(get(requestPath).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(result).contains(STALE_REVIEW_NOTICE, "<dd>Declined</dd>", "<strong>Declined</strong>",
+                "href=\"" + QUEUE + "?page=2\">Review queue</a>");
+        var revisited = mvc.perform(get(requestPath).session(session)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(revisited).contains("<dd>Declined</dd>").doesNotContain(STALE_REVIEW_NOTICE);
     }
 
     @Test
