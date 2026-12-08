@@ -21,19 +21,16 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class EnvironmentCataloguePostgresIT {
+    private static final String POSTGRES_IMAGE = "postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8";
+
     @Test
     void scopesLabelsAndKeepsConcurrentPublicationIdempotent() throws Exception {
-        try (var pg = new PostgreSQLContainer("postgres@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8")) {
-            pg.start();
-            var source = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
-            Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
-            source.setSchema("access");
-            var db = new JdbcTemplate(source);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
             var alice = new SottoIdentity("https://sotto.test:8443/integrations/access/oidc", "alice");
-            var connections = mock(OrganisationConnections.class, withSettings().useConstructor(alice.issuer(), db, tx, null, null, false));
-            doCallRealMethod().when(connections).lockActive(any());
-            var catalogue = new EnvironmentCatalogue(connections, db, tx);
+            var fixture = catalogueFixture(pg, alice);
+            var db = fixture.db();
+            var connections = fixture.connections();
+            var catalogue = fixture.catalogue();
             var member = authorised(db, connections, alice, "team");
             when(member.ownsEnvironment("env")).thenReturn(true);
             try (var pool = Executors.newFixedThreadPool(2)) {
@@ -84,7 +81,58 @@ class EnvironmentCataloguePostgresIT {
         }
     }
 
-    private ConnectionApi.Membership authorised(JdbcTemplate db, OrganisationConnections connections, SottoIdentity actor,
+    @Test
+    void ordersLabelsAcrossPagesAndUsesTheIdToBreakTies() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var alice = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, alice);
+            var catalogue = fixture.catalogue();
+            var member = authorised(fixture.db(), fixture.connections(), alice, "team");
+            when(member.ownsEnvironment(anyString())).thenReturn(true);
+            var expected = List.of(
+                    new EnvironmentCatalogue.Environment("env-13", "Accounts"),
+                    new EnvironmentCatalogue.Environment("env-14", "billing"),
+                    new EnvironmentCatalogue.Environment("env-04", "Payments 04"),
+                    new EnvironmentCatalogue.Environment("env-05", "Payments 05"),
+                    new EnvironmentCatalogue.Environment("env-06", "Payments 06"),
+                    new EnvironmentCatalogue.Environment("env-07", "Payments 07"),
+                    new EnvironmentCatalogue.Environment("env-08", "Payments 08"),
+                    new EnvironmentCatalogue.Environment("env-09", "Payments 09"),
+                    new EnvironmentCatalogue.Environment("env-10", "Payments 10"),
+                    new EnvironmentCatalogue.Environment("env-11", "Payments 11"),
+                    new EnvironmentCatalogue.Environment("env-12", "Payments 12"),
+                    new EnvironmentCatalogue.Environment("env-02", "Shipping"),
+                    new EnvironmentCatalogue.Environment("env-03", "Shipping"),
+                    new EnvironmentCatalogue.Environment("env-01", "Zulu"));
+            for (var entry : expected.reversed()) {
+                catalogue.publish(alice, "team", entry.id(), entry.label());
+            }
+            when(member.role()).thenReturn(ConnectionApi.Role.MEMBER);
+
+            var first = catalogue.list(alice, "team", 1);
+            var second = catalogue.list(alice, "team", 2);
+            assertThat(first.entries()).containsExactlyElementsOf(expected.subList(0, 12));
+            assertThat(first.hasNext()).isTrue();
+            assertThat(second.entries()).containsExactlyElementsOf(expected.subList(12, expected.size()));
+            assertThat(second.hasNext()).isFalse();
+        }
+    }
+
+    private record CatalogueFixture(JdbcTemplate db, OrganisationConnections connections, EnvironmentCatalogue catalogue) {}
+
+    private static CatalogueFixture catalogueFixture(PostgreSQLContainer pg, SottoIdentity actor) {
+        pg.start();
+        var source = new DriverManagerDataSource(pg.getJdbcUrl(), pg.getUsername(), pg.getPassword());
+        Flyway.configure().dataSource(source).defaultSchema("access").load().migrate();
+        source.setSchema("access");
+        var db = new JdbcTemplate(source);
+        var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var connections = mock(OrganisationConnections.class, withSettings().useConstructor(actor.issuer(), db, tx, null, null, false));
+        doCallRealMethod().when(connections).lockActive(any());
+        return new CatalogueFixture(db, connections, new EnvironmentCatalogue(connections, db, tx));
+    }
+
+    private static ConnectionApi.Membership authorised(JdbcTemplate db, OrganisationConnections connections, SottoIdentity actor,
             String org) {
         var scope = mock(ConnectionApi.Membership.class);
         when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);

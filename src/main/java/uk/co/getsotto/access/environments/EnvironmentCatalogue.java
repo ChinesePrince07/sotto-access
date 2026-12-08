@@ -56,7 +56,7 @@ public class EnvironmentCatalogue {
         var rows = db.query("""
                 SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
-                ORDER BY env_id LIMIT ? OFFSET ?
+                ORDER BY lower(label), env_id LIMIT ? OFFSET ?
                 """, (rs, index) -> new Environment(rs.getString(1), rs.getString(2)),
                 member.issuer(), member.org(), member.activeAttempt(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
         var visible = new ArrayList<Environment>();
