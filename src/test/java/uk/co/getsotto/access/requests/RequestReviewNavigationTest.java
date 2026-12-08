@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -196,43 +197,49 @@ class RequestReviewNavigationTest {
                 "This page is unavailable.").doesNotContain("Return to catalogue");
     }
 
-    @Test
-    void unavailableReviewQueueOffersToRetryTheRead() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unavailableReviewQueueOffersToRetryTheRead(boolean databaseOutage) throws Exception {
         var reviewer = signIn("reviewer");
-        when(requests.queue(reviewer, ORG, 2)).thenThrow(new MetadataUnavailable());
+        when(requests.queue(reviewer, ORG, 2)).thenThrow(outage(databaseOutage));
 
         var html = mvc.perform(get(QUEUE + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("<title>Review queue · Sotto Access</title>", "<h1>Review queue</h1>",
-                "Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+                unavailableMessage(databaseOutage), "<a href=\"\">Retry this page</a>");
     }
 
-    @Test
-    void anUnavailableRequestOffersToRetryTheRead() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void anUnavailableRequestOffersToRetryTheRead(boolean databaseOutage) throws Exception {
         var reviewer = signIn("reviewer");
-        when(requests.detail(reviewer, id)).thenThrow(new MetadataUnavailable());
+        when(requests.detail(reviewer, id)).thenThrow(outage(databaseOutage))
+                .thenReturn(detail("Payments", "Pending", false));
 
         var html = mvc.perform(get(history + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
-                "Sotto is temporarily unavailable.", "<a href=\"\">Retry this page</a>");
+                unavailableMessage(databaseOutage), "<a href=\"\">Retry this page</a>");
+        assertThat(page(history + "?page=2")).contains("<h1>Payments</h1>",
+                "href=\"" + QUEUE + "?page=2\">Review queue</a>");
     }
 
     @ParameterizedTest
-    @CsvSource({"approve, APPROVE, reviewer, '?page=2'", "withdraw, WITHDRAW, requester, ''"})
+    @CsvSource({"approve, APPROVE, reviewer, '?page=2', false", "withdraw, WITHDRAW, requester, '', false",
+            "approve, APPROVE, reviewer, '?page=2', true", "withdraw, WITHDRAW, requester, '', true"})
     void anUnavailableActionLinksBackToTheRequest(String action, AccessRequests.Action decision, String user,
-            String pageQuery) throws Exception {
+            String pageQuery, boolean databaseOutage) throws Exception {
         var actor = signIn(user);
-        doThrow(new MetadataUnavailable()).when(requests).act(actor, id, decision);
+        doThrow(outage(databaseOutage)).when(requests).act(actor, id, decision);
 
         var html = mvc.perform(post(history + "/actions" + pageQuery).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("action", action))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
         assertThat(html).contains("<title>Request history · Sotto Access</title>", "<h1>Request history</h1>",
-                "href=\"" + history + pageQuery + "\">Return to request</a>", "Sotto Access home")
+                "href=\"" + history + pageQuery + "\">Return to request</a>", "Sotto Access home", unavailableMessage(databaseOutage))
                 .doesNotContain("Retry this page");
     }
 
@@ -267,19 +274,19 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage) throws Exception {
+    @CsvSource({"1, false", "2, false", "2, true"})
+    void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage, boolean databaseOutage) throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
         var preview = catalogue + "/env/unpublish";
         var query = "?page=" + cataloguePage;
-        doThrow(new MetadataUnavailable()).when(unpublication).confirm(owner, ORG, "env", 7L);
+        doThrow(outage(databaseOutage)).when(unpublication).confirm(owner, ORG, "env", 7L);
         when(unpublication.preview(owner, ORG, "env")).thenReturn(new EnvironmentUnpublication.Preview("Payments", 8, 3, 1));
 
         var html = mvc.perform(post(preview + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("version", "7"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
-        assertThat(html).contains("Sotto is temporarily unavailable.", "Sotto Access home")
+        assertThat(html).contains(unavailableMessage(databaseOutage), "Sotto Access home")
                 .doesNotContain("Retry this page", "Confirm unpublication");
 
         var recovery = link(html, "Return to unpublication preview");
@@ -518,19 +525,19 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "?page=2"})
-    void anUnavailableSubmissionLinksBackToTheEnvironment(String pageQuery) throws Exception {
+    @CsvSource({"'', false", "'?page=2', false", "'?page=2', true"})
+    void anUnavailableSubmissionLinksBackToTheEnvironment(String pageQuery, boolean databaseOutage) throws Exception {
         var requester = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         var environment = catalogue + "/env";
         var reason = "Check the staging deployment";
-        when(requests.submit(requester, ORG, "env", reason)).thenThrow(new MetadataUnavailable());
+        when(requests.submit(requester, ORG, "env", reason)).thenThrow(outage(databaseOutage));
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
 
         var error = mvc.perform(post(environment + "/requests" + pageQuery)
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
-        assertThat(error).contains("Sotto is temporarily unavailable.", "Sotto Access home")
+        assertThat(error).contains(unavailableMessage(databaseOutage), "Sotto Access home")
                 .doesNotContain("Retry this page", "Request access for myself", reason);
 
         var recovery = link(error, "Return to environment");
@@ -592,6 +599,15 @@ class RequestReviewNavigationTest {
 
         assertThat(page(history)).doesNotContain("Review queue", QUEUE);
         mvc.perform(get(QUEUE)).andExpect(status().isForbidden());
+    }
+
+    private static RuntimeException outage(boolean databaseOutage) {
+        return databaseOutage ? new CannotGetJdbcConnectionException("fixture database connection failure")
+                : new MetadataUnavailable();
+    }
+
+    private static String unavailableMessage(boolean databaseOutage) {
+        return databaseOutage ? "Sotto Access is temporarily unavailable." : "Sotto is temporarily unavailable.";
     }
 
     private static SottoIdentity signIn(String user) {

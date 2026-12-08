@@ -5,6 +5,7 @@ import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -78,12 +79,12 @@ class RequestController {
             unpublication.confirm(actor, org, environment, version);
         } catch (AccessRequests.Missing failure) {
             return missingUnpublication(org, page);
-        } catch (MetadataUnavailable failure) {
+        } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             var preview = UriComponentsBuilder.fromPath(UNPUBLISH).queryParam("page", page)
                     .encode().buildAndExpand(org, environment).toUriString();
             return new ModelAndView("catalogue-message", Map.of(
                     "heading", "Unpublish environment",
-                    "message", "Sotto is temporarily unavailable. Try again shortly.",
+                    "message", unavailableMessage(failure),
                     "returnPath", preview,
                     "returnLabel", "Return to unpublication preview"), HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -112,12 +113,12 @@ class RequestController {
             page = requests.submit(actor, org, environment, reason);
         } catch (AccessRequests.Missing failure) {
             return missingEnvironment(org, cataloguePage, request, response, model);
-        } catch (MetadataUnavailable failure) {
+        } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             var destination = UriComponentsBuilder.fromPath(ENVIRONMENT);
             if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
             model.addAttribute("returnPath", destination.encode().buildAndExpand(org, environment).toUriString());
             model.addAttribute("returnLabel", "Return to environment");
-            return message(request, response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
+            return message(request, response, model, 503, unavailableMessage(failure));
         }
         if (page.open() != null) {
             response.setStatus(303);
@@ -179,10 +180,10 @@ class RequestController {
                         : "Access skipped your decision because the request had already changed.";
                 redirect.addFlashAttribute("requestActionNotice", notice);
             }
-        } catch (MetadataUnavailable failure) {
+        } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", history);
             model.addAttribute("returnLabel", "Return to request");
-            return message(request, response, model, 503, "Sotto is temporarily unavailable.");
+            return message(request, response, model, 503, unavailableMessage(failure));
         }
         request.setAttribute(View.RESPONSE_STATUS_ATTRIBUTE, HttpStatus.SEE_OTHER);
         return "redirect:" + history;
@@ -198,10 +199,10 @@ class RequestController {
         return "request-detail";
     }
 
-    @ExceptionHandler(MetadataUnavailable.class)
-    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model) {
+    @ExceptionHandler({MetadataUnavailable.class, DataAccessResourceFailureException.class})
+    String unavailable(HttpServletRequest request, HttpServletResponse response, Model model, RuntimeException failure) {
         model.addAttribute("retryRead", "GET".equals(request.getMethod()));
-        return message(request, response, model, 503, "Sotto is temporarily unavailable. Try again shortly.");
+        return message(request, response, model, 503, unavailableMessage(failure));
     }
 
     @ExceptionHandler(AccessRequests.EligibilityDenied.class)
@@ -217,6 +218,11 @@ class RequestController {
     @ExceptionHandler(AccessRequests.Missing.class)
     String missing(HttpServletRequest request, HttpServletResponse response, Model model) {
         return message(request, response, model, 404, PAGE_UNAVAILABLE);
+    }
+
+    private static String unavailableMessage(RuntimeException failure) {
+        String service = failure instanceof DataAccessResourceFailureException ? "Sotto Access" : "Sotto";
+        return service + " is temporarily unavailable. Try again shortly.";
     }
 
     private String message(HttpServletRequest request, HttpServletResponse response, Model model,
