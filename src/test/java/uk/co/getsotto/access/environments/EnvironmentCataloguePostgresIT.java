@@ -46,7 +46,9 @@ class EnvironmentCataloguePostgresIT {
             }
             assertThat(db.queryForObject("SELECT count(*) FROM environment_publications", Integer.class)).isOne();
             assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "Different label"))
-                    .isInstanceOf(EnvironmentCatalogue.AlreadyPublished.class);
+                    .isInstanceOfSatisfying(EnvironmentCatalogue.AlreadyPublished.class,
+                            conflict -> assertThat(conflict.currentLabel).isEqualTo("Payments staging"));
+            assertThat(catalogue.publish(alice, "team", "env", "Payments staging")).isEqualTo("env");
             assertThatThrownBy(() -> catalogue.publish(alice, "team", "missing", "Other"))
                     .isInstanceOf(EnvironmentCatalogue.Missing.class);
             for (String invalid : List.of(" ", "\u00a0", "multi\nline", "x".repeat(121))) {

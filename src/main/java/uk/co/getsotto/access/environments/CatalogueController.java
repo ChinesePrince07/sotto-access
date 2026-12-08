@@ -61,7 +61,9 @@ class CatalogueController {
             String view = catalogue(org, page, actor, model);
             String message = switch (problem) {
                 case EnvironmentCatalogue.Missing ignored -> "Sotto could not find that environment in this organisation.";
-                case EnvironmentCatalogue.AlreadyPublished ignored -> "This environment already has a published label.";
+                case EnvironmentCatalogue.AlreadyPublished conflict -> conflict.currentLabel == null
+                        ? "This environment already has a published label."
+                        : "This environment is already published as “%s”.".formatted(conflict.currentLabel);
                 default -> problem.getMessage();
             };
             model.addAttribute("problem", message);
