@@ -57,14 +57,16 @@ class RequestController {
     }
 
     @GetMapping(UNPUBLISH)
-    String previewUnpublication(@PathVariable String org, @PathVariable String environment, @RequestParam(defaultValue = "1") int page,
-            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+    ModelAndView previewUnpublication(@PathVariable String org, @PathVariable String environment,
+            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        model.addAttribute("preview", unpublication.preview(actor, org, environment));
-        model.addAttribute("org", org);
-        model.addAttribute("environment", environment);
-        model.addAttribute("page", page);
-        return "unpublish-environment";
+        try {
+            return new ModelAndView("unpublish-environment", Map.of(
+                    "preview", unpublication.preview(actor, org, environment),
+                    "org", org, "environment", environment, "page", page));
+        } catch (AccessRequests.Missing failure) {
+            return missingUnpublication(org, page);
+        }
     }
 
     @PostMapping(path = UNPUBLISH, consumes = "application/x-www-form-urlencoded")
@@ -74,10 +76,7 @@ class RequestController {
         try {
             unpublication.confirm(actor, org, environment, version);
         } catch (AccessRequests.Missing failure) {
-            return new ModelAndView("catalogue-message", Map.of(
-                    "heading", "Unpublish environment",
-                    "message", PAGE_UNAVAILABLE), HttpStatus.NOT_FOUND)
-                    .addAllObjects(returnToCatalogue(org, page));
+            return missingUnpublication(org, page);
         } catch (MetadataUnavailable failure) {
             var preview = UriComponentsBuilder.fromPath(UNPUBLISH).queryParam("page", page)
                     .encode().buildAndExpand(org, environment).toUriString();
@@ -92,6 +91,13 @@ class RequestController {
         var catalogue = new RedirectView("/orgs/" + org + "/environments", true);
         catalogue.setStatusCode(HttpStatus.SEE_OTHER);
         return new ModelAndView(catalogue);
+    }
+
+    private ModelAndView missingUnpublication(String org, int page) {
+        return new ModelAndView("catalogue-message", Map.of(
+                "heading", "Unpublish environment",
+                "message", PAGE_UNAVAILABLE), HttpStatus.NOT_FOUND)
+                .addAllObjects(returnToCatalogue(org, page));
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
