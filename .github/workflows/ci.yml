@@ -29,6 +29,8 @@ jobs:
         run: node --test src/test/js/*.test.mjs
       - name: Verify release-image cleanup
         run: scripts/test-check-release-image
+      - name: Verify Cloud candidate export
+        run: scripts/test-export-cloud-candidate
       - name: Check the self hosted image
         env:
           ACCESS_IMAGE: sotto-access:ci
