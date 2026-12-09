@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LoginBoundaryTest {
     private static final String QUEUE = "/orgs/team/reviews";
+    private static final String AWAITING_GRANT = QUEUE + "/awaiting-grant";
     private static final String NEXT_REVIEW = QUEUE + "/next";
     private static final String CATALOGUE = "/orgs/team/environments";
     private static final String ENVIRONMENT = CATALOGUE + "/staging";
@@ -21,7 +22,7 @@ class LoginBoundaryTest {
     private static final String REQUEST = "/requests/12345678-1234-1234-1234-123456789abc";
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void carriesOnlyThePageIntoSignIn(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("page", "2");
@@ -41,7 +42,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, NEXT_REVIEW, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void keepsTheDefaultDestinationWhenNoPageWasRequested(String path) throws Exception {
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
@@ -51,7 +52,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void refusesAnInvalidOrAmbiguousPageBeforeStartingSignIn(String path) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", path);

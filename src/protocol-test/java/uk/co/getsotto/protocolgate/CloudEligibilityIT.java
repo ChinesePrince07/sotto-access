@@ -50,6 +50,7 @@ class CloudEligibilityIT {
             URI pendingEnvironment = URI.create(catalogue + "/" + second);
             URI grantPage = URI.create(catalogue + "/" + grantEnvironment);
             URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
+            URI awaitingGrant = URI.create(queue + "/awaiting-grant");
             URI nextReview = URI.create(queue + "/next");
 
             var keys = keyring(temp);
@@ -95,6 +96,15 @@ class CloudEligibilityIT {
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
                 assertThat(request(reviewerWeb, approved, null).body()).contains(
                         "Awaiting grant in Sotto", "href=\"" + nextReview.getPath() + "\">Review next pending request</a>");
+                try (var grantWeb = browser()) {
+                    var handover = signInAt(grantWeb, owner, awaitingGrant);
+                    assertThat(handover.body()).contains("Payments", "href=\"" + approved.getPath() + "\"")
+                            .doesNotContain("Reporting", "private handover");
+                    assertThat(request(grantWeb, approved, null).body()).contains("Open environment in Sotto");
+                }
+                var memberQueue = request(memberWeb, awaitingGrant, null);
+                assertThat(memberQueue.statusCode()).isEqualTo(403);
+                assertThat(memberQueue.body()).doesNotContain("Payments", "private handover");
                 try (var continuing = browser()) {
                     var redirect = signInAt(continuing, reviewer, nextReview, 302);
                     assertThat(nextReview.resolve(location(redirect))).isEqualTo(pending);
@@ -130,6 +140,10 @@ class CloudEligibilityIT {
                 var queueView = request(reviewerWeb, queue, null);
                 assertThat(queueView.statusCode()).isEqualTo(200);
                 assertThat(queueView.body()).contains("Reporting", "Review actions are unavailable");
+                var grantView = request(reviewerWeb, awaitingGrant, null);
+                assertThat(grantView.statusCode()).isEqualTo(200);
+                assertThat(grantView.body()).contains("Payments", "Releases", "Review actions are unavailable")
+                        .doesNotContain("Reporting");
                 var pausedReview = request(reviewerWeb, nextReview, null);
                 assertThat(pausedReview.statusCode()).isEqualTo(302);
                 assertThat(nextReview.resolve(location(pausedReview))).isEqualTo(queue);
@@ -191,6 +205,7 @@ class CloudEligibilityIT {
                     assertThat(shortcut.statusCode()).isEqualTo(200);
                     assertThat(shortcut.body()).contains("<dd>Access already granted</dd>").doesNotContain("<strong>Approved</strong>");
                 });
+                assertThat(request(ownerWeb, awaitingGrant, null).body()).contains("No approved requests awaiting a grant on this page.");
 
                 var connections = app.getBean(ConnectionApi.class);
                 // Keep a fixture-only copy of an issued credential to check its scope and revocation.
