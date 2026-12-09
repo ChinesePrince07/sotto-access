@@ -6,11 +6,8 @@ if [[ $# != 1 || -z ${PGDATABASE:-} ]]; then
     exit 2
 fi
 
-# The only COMMIT is emitted after pg_restore has produced the whole archive.
-# psql rolls back on SQL errors or if the producer exits early.
-{
+write_target_guard() {
     cat <<'SQL'
-BEGIN;
 DO $guard$
 DECLARE
     target_schema oid := pg_catalog.to_regnamespace('access');
@@ -27,10 +24,27 @@ BEGIN
 END
 $guard$;
 SQL
+}
+
+psql_args=(-X --set=ON_ERROR_STOP=1 --dbname="$PGDATABASE" --quiet)
+if [[ $1 == --check-target ]]; then
+    {
+        printf '%s\n' 'BEGIN READ ONLY;'
+        write_target_guard
+        printf '%s\n' 'ROLLBACK;'
+    } | psql "${psql_args[@]}"
+    exit 0
+fi
+
+# The only COMMIT is emitted after pg_restore has produced the whole archive.
+# psql rolls back on SQL errors or if the producer exits early.
+{
+    printf '%s\n' 'BEGIN;'
+    write_target_guard
     pg_restore --no-owner --no-acl --schema=access --strict-names --file=- -- "$1" || exit 1
     cat <<'SQL'
 ALTER TABLE access.organisation_connections ADD COLUMN IF NOT EXISTS restore_check_at timestamptz;
 UPDATE access.organisation_connections SET restore_check_at = CURRENT_TIMESTAMP;
 COMMIT;
 SQL
-} | psql -X --set=ON_ERROR_STOP=1 --dbname="$PGDATABASE" --quiet
+} | psql "${psql_args[@]}"

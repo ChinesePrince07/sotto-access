@@ -30,6 +30,9 @@ def restore(uri):
     if not os.environ.get("PGDATABASE"):
         raise ValueError("Set PGDATABASE to an empty recovery database.")
 
+    restore_script = Path(__file__).with_name("restore-access-backup")
+    subprocess.run([restore_script, "--check-target"], check=True)
+
     metadata = json.loads(subprocess.check_output(
         ["gcloud", "storage", "objects", "describe", "--raw", "--format=json", uri]
     ))
@@ -53,7 +56,7 @@ def restore(uri):
         subprocess.run(["gcloud", "storage", "cp", f"{uri}#{generation}", str(archive)], check=True)
         require_current(dump_started)
         require_current(uploaded)
-        subprocess.run([Path(__file__).with_name("restore-access-backup"), archive], check=True)
+        subprocess.run([restore_script, archive], check=True)
 
 
 if __name__ == "__main__":
