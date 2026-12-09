@@ -13,6 +13,8 @@
         <a th:if="${registered and subject == null}" href="/oauth2/authorization/sotto">Sign in with Sotto</a>
         <div th:if="${subject != null}">
             <p>Signed in as <span th:text="${subject}"></span> on <span th:text="${issuer}"></span>.</p>
+            <p>To request access, open the published link for the environment you need.
+                Ask a teammate in your organisation to share it if you do not have it.</p>
             <form method="post" th:action="@{/logout}"><button type="submit">Sign out</button></form>
         </div>
     </main>
