@@ -39,17 +39,13 @@ class CatalogueController {
         model.addAttribute("org", org);
         model.addAttribute("page", page);
         model.addAttribute("search", search);
-        if (page > 1) model.addAttribute("previousPage", cataloguePath(org, page - 1, search));
-        if (result.hasNext()) model.addAttribute("nextPage", cataloguePath(org, page + 1, search));
-        if (page > 2 && result.entries().isEmpty()) model.addAttribute("firstPage", cataloguePath(org, null, search));
+        model.addAttribute("navigation", CatalogueNavigation.from(page, search));
+        if (page > 1) model.addAttribute("previousPage", new CatalogueNavigation(page - 1, search).path(CATALOGUE, org));
+        if (result.hasNext()) model.addAttribute("nextPage", new CatalogueNavigation(page + 1, search).path(CATALOGUE, org));
+        if (page > 2 && result.entries().isEmpty()) {
+            model.addAttribute("firstPage", CatalogueNavigation.from(1, search).path(CATALOGUE, org));
+        }
         return "catalogue";
-    }
-
-    private static String cataloguePath(String org, Integer page, String search) {
-        var path = UriComponentsBuilder.fromPath(CATALOGUE);
-        if (page != null) path.queryParam("page", page);
-        if (search.isEmpty()) return path.encode().buildAndExpand(org).toUriString();
-        return path.queryParam("q", "{search}").encode().buildAndExpand(org, search).toUriString();
     }
 
     @GetMapping(EDIT_LABEL)
@@ -102,7 +98,7 @@ class CatalogueController {
         try {
             return publishAndShowResult(org, environment, label, page, query, actor, model, response);
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
-            model.addAttribute("returnPath", cataloguePath(org, page > 1 ? page : null, query.strip()));
+            model.addAttribute("returnPath", CatalogueNavigation.from(page, query).path(CATALOGUE, org));
             model.addAttribute("returnLabel", "Return to catalogue");
             return unavailableError(response, model, failure);
         }

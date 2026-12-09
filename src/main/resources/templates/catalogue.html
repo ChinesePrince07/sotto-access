@@ -24,9 +24,7 @@
     </p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
-            <a th:href="${page > 1}
-                       ? @{/orgs/{org}/environments/{id}(org=${org},id=${entry.id},page=${page})}
-                       : @{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}"
+            <a th:href="@{${navigation.path('/orgs/{org}/environments/{id}', org, entry.id)}}"
                th:text="${entry.label}"></a>
             <a th:if="${catalogue.canPublish}"
                th:href="@{/orgs/{org}/environments/{id}/edit-label(org=${org},id=${entry.id},page=${page})}"

@@ -26,13 +26,14 @@ class LoginBoundaryTest {
     void signInCarriesTheAwaitingGrantPageOnRequestHistoryOnly() throws Exception {
         var request = new MockHttpServletRequest("GET", REQUEST);
         request.addParameter("awaitingGrantPage", "2");
-        request.addParameter("filter", "old");
+        request.addParameter("q", "staging");
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(request, response);
         assertThat(response.getStatus()).isEqualTo(302);
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
                 .isEqualTo("/oauth2/authorization/sotto?returnTo=" + REQUEST + "?awaitingGrantPage=2");
         assertThat(LoginBoundary.allowed(CATALOGUE + "?awaitingGrantPage=2")).isFalse();
+        assertThat(LoginBoundary.allowed(REQUEST + "?awaitingGrantPage=2&q=staging")).isFalse();
     }
 
     @Test
@@ -46,9 +47,10 @@ class LoginBoundaryTest {
         }
     }
 
-    @Test
-    void signInKeepsTheCatalogueSearchAndPage() throws Exception {
-        var request = new MockHttpServletRequest("GET", CATALOGUE);
+    @ParameterizedTest
+    @ValueSource(strings = {CATALOGUE, ENVIRONMENT, REQUEST})
+    void signInKeepsTheCatalogueSearchAndPage(String path) throws Exception {
+        var request = new MockHttpServletRequest("GET", path);
         request.addParameter("q", "Café + staging & QA");
         request.addParameter("page", "2");
         request.addParameter("unused", "value");
@@ -57,7 +59,7 @@ class LoginBoundaryTest {
         LoginBoundary.startSignIn(request, response);
 
         assertThat(response.getStatus()).isEqualTo(302);
-        String target = CATALOGUE + "?page=2&q=Caf%C3%A9%20%2B%20staging%20%26%20QA";
+        String target = path + "?page=2&q=Caf%C3%A9%20%2B%20staging%20%26%20QA";
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
                 .isEqualTo("/oauth2/authorization/sotto?returnTo=" + target);
         assertThat(LoginBoundary.allowed(target)).isTrue();
@@ -101,7 +103,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, UNPUBLICATION, EDIT_LABEL})
     void ignoresCatalogueSearchOnOtherPages(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("q", "staging");
@@ -148,7 +150,7 @@ class LoginBoundaryTest {
     @ParameterizedTest
     @ValueSource(strings = {QUEUE, AWAITING_GRANT, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void refusesAnInvalidOrAmbiguousPageBeforeStartingSignIn(String path) throws Exception {
-        for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
+        for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"2&q=staging"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", path);
             request.addParameter("page", pages);
             var response = new MockHttpServletResponse();

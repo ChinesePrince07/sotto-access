@@ -21,6 +21,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.util.HtmlUtils;
 import org.thymeleaf.spring6.SpringTemplateEngine;
 import org.thymeleaf.spring6.view.ThymeleafViewResolver;
 import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
@@ -650,13 +651,33 @@ class RequestReviewNavigationTest {
                 .contains("<span>Page 1</span>", ">Staging</a>");
     }
 
+    @Test
+    void openingAResultKeepsItsCatalogueSearch() throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var filtered = new EnvironmentCatalogue.Page(
+                List.of(new EnvironmentCatalogue.Environment("env", "Payments")), false, false, false);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(member, ORG, Map.of(2, filtered), "Payments + staging"));
+
+        when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null));
+        var query = "?page=2&q=Payments%20%2B%20staging";
+        var results = page(catalogue + query);
+
+        var destination = link(results, "Payments");
+        assertThat(destination).isEqualTo(catalogue + "/env" + query);
+        var returned = page(link(page(destination), "Requestable environments"));
+        assertThat(returned).contains("value=\"Payments + staging\"", "<span>Page 2</span>", ">Payments</a>");
+    }
+
     @ParameterizedTest
-    @ValueSource(ints = {1, 2})
-    void submitReopenAndWithdrawKeepTheCataloguePage(int cataloguePage) throws Exception {
+    @CsvSource({"1, false", "2, false", "1, true", "2, true"})
+    void submitReopenAndWithdrawKeepTheCatalogueLocation(int cataloguePage, boolean filtered) throws Exception {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         var environment = catalogue + "/env";
         var query = cataloguePage > 1 ? "?page=" + cataloguePage : "";
+        if (filtered) query += (cataloguePage > 1 ? "&" : "?") + "q=Payments%20%2B%20staging%20%26%20QA";
         var requestPath = history + query;
         var pending = new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
                 ENVIRONMENT, MEMBERS, null, true);
@@ -666,22 +687,27 @@ class RequestReviewNavigationTest {
                 detail("Payments", "Pending", true), detail("Payments", "Withdrawn", true));
         when(requests.act(member, id, AccessRequests.Action.WITHDRAW, null)).thenReturn(true);
 
-        assertThat(page(environment + query)).contains("action=\"" + environment + "/requests" + query + "\"");
-        mvc.perform(post(environment + "/requests" + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        var intake = page(environment + query);
+        assertThat(link(intake, "Requestable environments")).isEqualTo(catalogue + query);
+        var submit = formAction(intake);
+        assertThat(submit).isEqualTo(environment + "/requests" + query);
+        mvc.perform(post(URI.create(submit)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "handover"))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
         assertThat(link(page(environment + query), "View your request")).isEqualTo(requestPath);
 
         var open = page(requestPath);
         assertThat(link(open, "Requestable environments")).isEqualTo(catalogue + query);
-        assertThat(open).contains("action=\"" + history + "/actions" + query + "\"",
-                "id=\"direct-request-link\" href=\"" + history + "\"");
-        mvc.perform(post(history + "/actions" + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        assertThat(open).contains("id=\"direct-request-link\" href=\"" + history + "\"");
+        var withdraw = formAction(open);
+        assertThat(withdraw).isEqualTo(history + "/actions" + query);
+        mvc.perform(post(URI.create(withdraw)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("action", "withdraw"))
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
         var withdrawn = page(requestPath);
         assertThat(withdrawn).contains("<dd>Withdrawn</dd>");
         assertThat(link(withdrawn, "Requestable environments")).isEqualTo(catalogue + query);
+        assertThat(link(withdrawn, "Open published environment")).isEqualTo(environment + query);
     }
 
     @ParameterizedTest
@@ -711,13 +737,13 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "?page=2"})
+    @ValueSource(strings = {"", "?page=2", "?page=2&q=Payments%20%2B%20staging"})
     void aMissingEnvironmentLinksBackToTheCatalogue(String pageQuery) throws Exception {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
         when(requests.inspect(member, ORG, "env")).thenThrow(new AccessRequests.Missing());
 
-        var error = mvc.perform(get(catalogue + "/env" + pageQuery))
+        var error = mvc.perform(get(URI.create(catalogue + "/env" + pageQuery)))
                 .andExpect(status().isNotFound()).andReturn().getResponse().getContentAsString();
 
         assertThat(error).contains("This page is unavailable.", "Sotto Access home")
@@ -747,7 +773,7 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"'', false", "'?page=2', false", "'?page=2', true"})
+    @CsvSource({"'', false", "'?page=2', false", "'?page=2', true", "'?page=2&q=Payments%20%2B%20staging', true"})
     void anUnavailableSubmissionLinksBackToTheEnvironment(String pageQuery, boolean databaseOutage) throws Exception {
         var requester = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
@@ -756,7 +782,7 @@ class RequestReviewNavigationTest {
         when(requests.submit(requester, ORG, "env", reason)).thenThrow(outage(databaseOutage));
         when(requests.inspect(requester, ORG, "env")).thenReturn(requestableEnvironment(null));
 
-        var error = mvc.perform(post(environment + "/requests" + pageQuery)
+        var error = mvc.perform(post(URI.create(environment + "/requests" + pageQuery))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("reason", reason))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
         assertThat(error).contains(unavailableMessage(databaseOutage), "Sotto Access home")
@@ -764,14 +790,15 @@ class RequestReviewNavigationTest {
 
         var recovery = link(error, "Return to environment");
         assertThat(recovery).isEqualTo(environment + pageQuery);
-        assertThat(page(recovery)).contains("Request access for myself",
-                "href=\"" + catalogue + pageQuery + "\">Requestable environments</a>");
+        var recovered = page(recovery);
+        assertThat(recovered).contains("Request access for myself");
+        assertThat(link(recovered, "Requestable environments")).isEqualTo(catalogue + pageQuery);
         verify(requests).submit(requester, ORG, "env", reason);
         verify(requests).inspect(requester, ORG, "env");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "?page=2"})
+    @ValueSource(strings = {"", "?page=2", "?page=2&q=Payments%20%2B%20staging"})
     void publishedEnvironmentOffersItsCanonicalLinkEvenAfterRejectedSubmission(String pageQuery) throws Exception {
         var requester = signIn("requester");
         var path = "/orgs/" + ORG + "/environments/env";
@@ -782,8 +809,8 @@ class RequestReviewNavigationTest {
 
         var action = path + "/requests" + pageQuery;
         var intake = page(path + pageQuery);
-        assertThat(intake).contains("action=\"" + action + "\"");
-        var rejected = mvc.perform(post(action).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        assertThat(formAction(intake)).isEqualTo(action);
+        var rejected = mvc.perform(post(URI.create(action)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", reason))
                 .andExpect(status().isBadRequest())
                 .andReturn().getResponse().getContentAsString();
@@ -796,7 +823,7 @@ class RequestReviewNavigationTest {
                     "Copy environment link</button>",
                     "<span id=\"copy-result\" role=\"status\"></span>",
                     "href=\"" + path + "\">published environment</a>",
-                    "href=\"/orgs/" + ORG + "/environments" + pageQuery + "\">Requestable environments</a>",
+                    "href=\"/orgs/" + ORG + "/environments" + pageQuery.replace("&", "&amp;") + "\">Requestable environments</a>",
                     "<noscript>" + manualCopy + "</noscript>")
                     .containsOnlyOnce(manualCopy);
         }
@@ -912,12 +939,18 @@ class RequestReviewNavigationTest {
     }
 
     private String page(String path) throws Exception {
-        return mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return mvc.perform(get(URI.create(path))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
     }
 
     private static String link(String html, String label) {
         var match = Pattern.compile("<a href=\"([^\"]+)\">" + Pattern.quote(label) + "</a>").matcher(html);
         assertThat(match.find()).as("link to %s", label).isTrue();
-        return match.group(1);
+        return HtmlUtils.htmlUnescape(match.group(1));
+    }
+
+    private static String formAction(String html) {
+        var match = Pattern.compile("<form[^>]*action=\"([^\"]+)\"").matcher(html);
+        assertThat(match.find()).as("form action").isTrue();
+        return HtmlUtils.htmlUnescape(match.group(1));
     }
 }

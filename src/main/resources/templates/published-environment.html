@@ -9,16 +9,12 @@
 </head>
 <body>
 <main>
-    <a th:href="${cataloguePage > 1}
-               ? @{/orgs/{org}/environments(org=${org},page=${cataloguePage})}
-               : @{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
+    <a th:href="@{${navigation.path('/orgs/{org}/environments', org)}}">Requestable environments</a>
     <h1 th:text="${page.label}"></h1>
     <p th:unless="${page.submissionAllowed}">You can view existing request history during the Sotto Cloud export window.</p>
     <section th:if="${page.open != null}">
         <p>Your request is <strong th:text="${page.open.state}"></strong>.</p>
-        <a th:href="${cataloguePage > 1}
-                   ? @{/requests/{id}(id=${page.open.id},page=${cataloguePage})}
-                   : @{/requests/{id}(id=${page.open.id})}">View your request</a>
+        <a th:href="@{${navigation.path('/requests/{id}', page.open.id)}}">View your request</a>
     </section>
     <section th:if="${page.grantPresent}">
         <p>You already have a grant for this environment.</p>
@@ -30,9 +26,7 @@
             <a th:href="${page.membersUrl}">Manage members in Sotto</a></p>
     </section>
     <form th:if="${page.canSubmit()}" th:with="hasReasonError=${page.problem != null}" method="post" class="publication"
-          th:action="${cataloguePage > 1}
-                     ? @{/orgs/{org}/environments/{environment}/requests(org=${org},environment=${environment},page=${cataloguePage})}
-                     : @{/orgs/{org}/environments/{environment}/requests(org=${org},environment=${environment})}">
+          th:action="@{${navigation.path('/orgs/{org}/environments/{environment}/requests', org, environment)}}">
         <label for="reason">Reason for requesting access (optional)</label>
         <small id="reason-help">Use up to 500 characters. Keep credentials and other secrets out of your reason.</small>
         <p id="reason-error" th:if="${hasReasonError}" role="alert" th:text="${page.problem}"></p>

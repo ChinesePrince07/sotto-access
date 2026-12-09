@@ -23,9 +23,11 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final String PAGE_NUMBER = "0*([1-9][0-9]{0,9})";
     private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
-    private static final Pattern CATALOGUE_PATH = Pattern.compile(ORGANISATION + "environments");
+    private static final Pattern PAGE_VALUE = Pattern.compile(PAGE_NUMBER);
+    private static final Pattern SEARCH_RETURN_PATH = Pattern.compile(
+            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + ")?)");
     private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
-            CATALOGUE_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
+            SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
@@ -57,19 +59,19 @@ final class LoginBoundary extends OncePerRequestFilter {
             return;
         }
         String target = path;
+        boolean awaitingGrant = REQUEST_HISTORY.matcher(path).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null;
         if (PATH_WITH_OPTIONAL_PAGE.matcher(path).matches()) {
-            String parameter = REQUEST_HISTORY.matcher(path).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null
-                    ? AWAITING_GRANT_PAGE : "page";
+            String parameter = awaitingGrant ? AWAITING_GRANT_PAGE : "page";
             String[] pages = request.getParameterValues(parameter);
             if (pages != null) {
-                if (pages.length != 1 || !allowed(target + "?" + parameter + "=" + pages[0])) {
+                if (pages.length != 1 || !validPage(PAGE_VALUE.matcher(pages[0]))) {
                     response.sendError(400);
                     return;
                 }
                 target += "?" + parameter + "=" + pages[0];
             }
         }
-        if (CATALOGUE_PATH.matcher(path).matches()) {
+        if (!awaitingGrant && SEARCH_RETURN_PATH.matcher(path).matches()) {
             String[] searches = request.getParameterValues("q");
             if (searches != null) {
                 if (searches.length != 1) {
