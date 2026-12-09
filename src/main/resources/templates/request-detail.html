@@ -48,6 +48,9 @@
     <form th:if="${detail.canWithdraw()}" method="post" th:action="@{/requests/{id}/actions(id=${id})}">
         <button type="submit" name="action" value="withdraw">Withdraw request</button>
     </form>
+    <p th:if="${detail.canReviewNext()}">
+        <a th:href="@{/orgs/{org}/reviews/next(org=${detail.org})}">Review next pending request</a>
+    </p>
     <h2>Request history</h2>
     <ol>
         <li th:each="event : ${detail.history}">

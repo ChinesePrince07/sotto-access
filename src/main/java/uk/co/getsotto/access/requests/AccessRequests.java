@@ -41,6 +41,10 @@ class AccessRequests {
                   URI membersUrl, Eligibility eligibility, String org) {
         public boolean canReview() { return !mine && eligibility.review() && request.state().equals("Pending"); }
         public boolean canWithdraw() { return mine && eligibility.withdrawOwn() && Action.WITHDRAW.accepts(request.state()); }
+        public boolean canReviewNext() {
+            return !mine && eligibility.review() && history.stream().anyMatch(event ->
+                    event.state().equals(Action.APPROVE.outcome) || event.state().equals(Action.DECLINE.outcome));
+        }
     }
     record QueueEntry(UUID id, String label, String requester, Instant submittedAt) {}
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}

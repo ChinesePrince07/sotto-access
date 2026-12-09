@@ -50,6 +50,7 @@ class CloudEligibilityIT {
             URI pendingEnvironment = URI.create(catalogue + "/" + second);
             URI grantPage = URI.create(catalogue + "/" + grantEnvironment);
             URI queue = SETUP.resolve("/orgs/" + org + "/reviews");
+            URI nextReview = URI.create(queue + "/next");
 
             var keys = keyring(temp);
             for (Owner person : List.of(owner, reviewer, member, outsider)) {
@@ -92,6 +93,14 @@ class CloudEligibilityIT {
                 assertThat(request(memberWeb, approved, null).body()).contains("Copy request link");
                 String reviewerToken = csrf(signInAt(reviewerWeb, reviewer, approved).body());
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
+                assertThat(request(reviewerWeb, approved, null).body()).contains(
+                        "Awaiting grant in Sotto", "href=\"" + nextReview.getPath() + "\">Review next pending request</a>");
+                try (var continuing = browser()) {
+                    var redirect = signInAt(continuing, reviewer, nextReview, 302);
+                    assertThat(nextReview.resolve(location(redirect))).isEqualTo(pending);
+                    assertThat(request(continuing, pending, null).body())
+                            .contains("<h1>Reporting</h1>", "<dd>Pending</dd>", "Approve request");
+                }
 
                 var otherCatalogue = request(memberWeb, SETUP.resolve("/orgs/" + otherOrg + "/environments"), null);
                 assertThat(otherCatalogue.statusCode()).isEqualTo(403);
@@ -121,6 +130,10 @@ class CloudEligibilityIT {
                 var queueView = request(reviewerWeb, queue, null);
                 assertThat(queueView.statusCode()).isEqualTo(200);
                 assertThat(queueView.body()).contains("Reporting", "Review actions are unavailable");
+                var pausedReview = request(reviewerWeb, nextReview, null);
+                assertThat(pausedReview.statusCode()).isEqualTo(302);
+                assertThat(nextReview.resolve(location(pausedReview))).isEqualTo(queue);
+                assertThat(request(reviewerWeb, approved, null).body()).doesNotContain("Review next pending request");
                 assertThat(request(reviewerWeb, pending, null).body()).doesNotContain("Approve request", "Decline request");
                 assertThat(action(reviewerWeb, pending, reviewerToken, "approve").statusCode()).isEqualTo(403);
                 assertThat(action(reviewerWeb, approved, reviewerToken, "withdraw").statusCode()).isEqualTo(403);

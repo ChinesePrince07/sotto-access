@@ -33,6 +33,7 @@ class RequestController {
     private static final String ENVIRONMENT = CATALOGUE + "/{environment}";
     private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
     private static final String QUEUE = "/orgs/{org}/reviews";
+    private static final String NEXT_REVIEW = QUEUE + "/next";
     private static final String HISTORY = "/requests/{id}";
     private static final String ACTIONS = HISTORY + "/actions";
     private static final String PAGE_UNAVAILABLE = "This page is unavailable.";
@@ -161,6 +162,13 @@ class RequestController {
         return "review-queue";
     }
 
+    @GetMapping(NEXT_REVIEW)
+    String nextReview(@PathVariable String org, @AuthenticationPrincipal SottoIdentity actor) {
+        var queue = requests.queue(actor, org, 1);
+        if (!queue.reviewAllowed() || queue.entries().isEmpty()) return "redirect:" + QUEUE;
+        return "redirect:/requests/" + queue.entries().getFirst().id();
+    }
+
     @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor,
@@ -229,7 +237,7 @@ class RequestController {
             int status, String message) {
         var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         var heading = switch (route) {
-            case QUEUE -> "Review queue";
+            case QUEUE, NEXT_REVIEW -> "Review queue";
             case HISTORY, ACTIONS -> "Request history";
             default -> "Requestable environments";
         };
