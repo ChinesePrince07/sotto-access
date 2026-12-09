@@ -71,18 +71,43 @@ class CloudBackupBucketTest(unittest.TestCase):
         self.assertEqual(len(argv), 2)
 
     @patch("subprocess.check_output")
+    def test_reports_the_day_before_the_removal_deadline(self, command):
+        cases = [
+            (timedelta(days=28) - timedelta(seconds=1), 0, False),
+            (timedelta(days=28), 1, False),
+            (timedelta(days=29), 0, True),
+        ]
+        for age, due_soon, overdue in cases:
+            obj = archive(age)
+            command.return_value = json.dumps([obj])
+            with self.subTest(age=age), redirect_stdout(StringIO()) as output:
+                if overdue:
+                    with self.assertRaisesRegex(ValueError, "Overdue: 1"):
+                        CHECKER["verify_inventory"](BUCKET, NOW)
+                else:
+                    CHECKER["verify_inventory"](BUCKET, NOW)
+                self.assertIn(f"Generations due for removal within 24 hours: {due_soon}", output.getvalue().splitlines())
+                self.assertNotIn(obj["name"], output.getvalue())
+
+    @patch("subprocess.check_output")
     def test_flags_overdue_held_and_unrecognised_archives(self, command):
-        command.return_value = json.dumps([
+        objects = [
             archive(timedelta(days=29) - timedelta(seconds=1)),
+            archive(timedelta(days=27), timeCreated=(NOW - timedelta(days=28)).isoformat()),
             archive(timedelta(days=29), timeCreated=(NOW - timedelta(days=28)).isoformat()),
+            archive(timedelta(days=28, hours=1), timeCreated=(NOW + timedelta(seconds=1)).isoformat()),
             archive(timedelta(days=2), temporaryHold=True),
             {"name": "private-unexpected-object"},
-        ])
+        ]
+        command.return_value = json.dumps(objects)
         with redirect_stdout(StringIO()) as output, self.assertRaisesRegex(
-            ValueError, "Overdue: 1. Held or retained: 1. Unrecognised or incomplete: 1"
+            ValueError, "Overdue: 1. Held or retained: 1. Unrecognised or incomplete: 2"
         ) as error:
             CHECKER["verify_inventory"](BUCKET, NOW)
-        self.assertNotIn("private-unexpected-object", str(error.exception) + output.getvalue())
+        report = output.getvalue()
+        self.assertIn("Generations due for removal within 24 hours: 2", report.splitlines())
+        for obj in objects:
+            self.assertNotIn(obj["name"], report + str(error.exception))
 
 
 if __name__ == "__main__":
