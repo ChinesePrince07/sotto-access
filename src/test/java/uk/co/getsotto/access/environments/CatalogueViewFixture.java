@@ -1,7 +1,10 @@
 package uk.co.getsotto.access.environments;
 
 import java.util.Map;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import uk.co.getsotto.access.identity.SottoIdentity;
+import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,6 +14,10 @@ import static org.mockito.Mockito.when;
 
 public final class CatalogueViewFixture {
     private CatalogueViewFixture() {}
+
+    public static Object controller(OrganisationConnections connections, JdbcTemplate db, TransactionTemplate transaction) {
+        return new CatalogueController(new EnvironmentCatalogue(connections, db, transaction));
+    }
 
     public static Object controller(SottoIdentity member, String org, Map<Integer, EnvironmentCatalogue.Page> pages)
             throws Failure {

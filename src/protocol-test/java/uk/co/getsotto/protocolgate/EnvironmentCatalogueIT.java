@@ -164,26 +164,37 @@ class EnvironmentCatalogueIT {
                 URI catalogue = SETUP.resolve("/orgs/" + org + "/environments");
                 URI shared = SETUP.resolve(catalogue.getPath() + "/" + env);
                 URI submit = SETUP.resolve(shared.getPath() + "/requests");
+                URI editLabel = SETUP.resolve(shared.getPath() + "/edit-label");
                 URI unpublish = SETUP.resolve(shared.getPath() + "/unpublish");
                 URI grant = SOTTO.resolve("/environments/" + env + "/grant");
                 String originalGrant = call(api, grant, "GET", owner.cookie(), null, 200).body();
                 String ownerToken = csrf(signInAt(ownerWeb, owner, catalogue).body());
                 assertThat(publish(ownerWeb, catalogue, ownerToken, env, "Staging").statusCode()).isEqualTo(303);
-                assertThat(request(ownerWeb, catalogue, null).body()).contains(unpublish.getPath());
+                assertThat(request(ownerWeb, catalogue, null).body()).contains(unpublish.getPath(), editLabel.getPath());
                 String adminToken = csrf(signInAt(adminWeb, admin, shared).body());
                 URI approved = SETUP.resolve(location(submit(adminWeb, submit, adminToken, "release")));
                 assertThat(action(ownerWeb, approved, ownerToken, "approve").statusCode()).isEqualTo(303);
                 String memberToken = csrf(signInAt(memberWeb, member, shared).body());
                 URI pending = SETUP.resolve(location(submit(memberWeb, submit, memberToken, "")));
 
+                var editor = request(ownerWeb, editLabel, null);
+                assertThat(editor.statusCode()).isEqualTo(200);
+                assertThat(editor.body()).contains("value=\"Staging\"");
+                var fields = "version=" + version(editor.body()) + "&label=" + encode("Staging intake");
+                assertThat(postForm(ownerWeb, editLabel, fields).statusCode()).isEqualTo(403);
+                var saved = postForm(ownerWeb, editLabel, fields + "&_csrf=" + encode(ownerToken));
+                assertThat(saved.statusCode()).isEqualTo(303);
+                assertThat(SETUP.resolve(location(saved))).isEqualTo(shared);
+                assertThat(request(memberWeb, shared, null).body()).contains("<h1>Staging intake</h1>");
+                assertThat(request(adminWeb, approved, null).body()).contains("<h1>Staging</h1>", "<dd>Approved</dd>");
+                assertThat(request(memberWeb, pending, null).body()).contains("<h1>Staging</h1>", "<dd>Pending</dd>");
+
                 var preview = request(adminWeb, unpublish, null);
-                assertThat(preview.body()).contains("Unpublish Staging?", "<dt>Pending requests</dt><dd>1</dd>",
+                assertThat(preview.body()).contains("Unpublish Staging intake?", "<dt>Pending requests</dt><dd>1</dd>",
                         "<dt>Approved requests</dt><dd>1</dd>");
-                var field = java.util.regex.Pattern.compile("name=\"version\" value=\"([0-9]+)\"").matcher(preview.body());
-                assertThat(field.find()).isTrue();
-                String version = field.group(1);
+                String version = version(preview.body());
                 assertThat(confirm(ownerWeb, unpublish, "", version).statusCode()).isEqualTo(403);
-                assertThat(request(memberWeb, catalogue, null).body()).doesNotContain(unpublish.getPath());
+                assertThat(request(memberWeb, catalogue, null).body()).doesNotContain(unpublish.getPath(), editLabel.getPath());
                 call(api, SOTTO.resolve(members.getPath() + "/" + admin.identity().userId()), "POST", owner.cookie(),
                         "{\"role\":\"member\",\"expected_role\":\"admin\"}", 200);
                 var denied = request(adminWeb, unpublish, null);
@@ -290,6 +301,12 @@ class EnvironmentCatalogueIT {
 
     private static HttpResponse<String> confirm(HttpClient browser, URI uri, String csrf, String version) throws Exception {
         return postForm(browser, uri, "version=" + encode(version) + "&_csrf=" + encode(csrf));
+    }
+
+    private static String version(String html) {
+        var field = java.util.regex.Pattern.compile("name=\"version\" value=\"([0-9]+)\"").matcher(html);
+        assertThat(field.find()).isTrue();
+        return field.group(1);
     }
 
     private static void reviewWithNewAdmin(HttpClient api, Owner owner, URI members, URI detail, URI shared,

@@ -31,7 +31,16 @@ public class EnvironmentCatalogue {
 
     public record Environment(String id, String label) {}
     public record Page(List<Environment> entries, boolean canPublish, boolean hasNext, boolean reviewer) {}
+    record PublishedLabel(String label, long version) {}
     static final class Missing extends RuntimeException {}
+    static final class StaleEdit extends RuntimeException {
+        final PublishedLabel current;
+
+        StaleEdit(PublishedLabel current) {
+            this.current = current;
+        }
+    }
+
     static final class AlreadyPublished extends RuntimeException {
         final String currentLabel;
 
@@ -52,7 +61,7 @@ public class EnvironmentCatalogue {
 
     Page list(SottoIdentity actor, String org, int page) throws Failure {
         Member member = connections.requireMember(org, actor);
-        if (page < 1) throw new InvalidInput(Input.PAGE, "Choose a valid catalogue page.");
+        validatePage(page);
         var rows = db.query("""
                 SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
@@ -72,12 +81,10 @@ public class EnvironmentCatalogue {
     }
 
     String publish(SottoIdentity actor, String org, String suppliedEnvironment, String suppliedLabel) throws Failure {
-        if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
-        Member member = connections.requireMember(org, actor);
-        if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
+        Member member = publicationManager(actor, org);
         String environment = publicationEnvironment(member, suppliedEnvironment);
         String label = validateLabel(suppliedLabel);
-        if (!member.scope().ownsEnvironment(environment)) throw new Missing();
+        requireEnvironmentOwnership(member, environment);
 
         // Recheck and lock the local connection only for the write, after all network calls.
         // An intervening disconnect or rotation requires a fresh authorisation decision.
@@ -91,13 +98,48 @@ public class EnvironmentCatalogue {
                         WHERE NOT environment_publications.published
                     """, member.issuer(), member.org(), environment, label);
             if (published == 0) {
-                Environment existing = find(member, environment);
+                PublishedLabel existing = find(member, environment);
                 if (existing == null || !label.equals(existing.label())) {
                     throw new AlreadyPublished(existing == null ? null : existing.label());
                 }
             }
         });
         return environment;
+    }
+
+    PublishedLabel labelForEdit(SottoIdentity actor, String org, String environment) throws Failure {
+        Member member = publicationManager(actor, org);
+        requireEnvironmentOwnership(member, environment);
+        return transaction.execute(tx -> {
+            connections.lockActive(member);
+            return requirePublished(member, environment);
+        });
+    }
+
+    void editLabel(SottoIdentity actor, String org, String environment, long version, String suppliedLabel) throws Failure {
+        Member member = publicationManager(actor, org);
+        requireEnvironmentOwnership(member, environment);
+        String label = validateLabel(suppliedLabel);
+        transaction.executeWithoutResult(tx -> {
+            connections.lockActive(member);
+            int updated = db.update("""
+                    UPDATE environment_publications
+                    SET label = ?, publication_version = publication_version + 1
+                    WHERE issuer = ? AND org_id = ? AND env_id = ? AND published AND publication_version = ?
+                    """, label, member.issuer(), member.org(), environment, version);
+            if (updated == 0) throw new StaleEdit(requirePublished(member, environment));
+        });
+    }
+
+    private Member publicationManager(SottoIdentity actor, String org) {
+        if (connections.cloudPolicyEnabled()) throw new AccessDeniedException("Publishing is unavailable in the Cloud pilot");
+        Member member = connections.requireMember(org, actor);
+        if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("An admin or owner must publish environments");
+        return member;
+    }
+
+    private static void requireEnvironmentOwnership(Member member, String environment) throws Failure {
+        if (!ConnectionApi.identifier(environment) || !member.scope().ownsEnvironment(environment)) throw new Missing();
     }
 
     private static String publicationEnvironment(Member member, String supplied) {
@@ -131,12 +173,22 @@ public class EnvironmentCatalogue {
         return uri.getPort() < 0 ? 443 : uri.getPort();
     }
 
-    private Environment find(Member member, String environment) {
+    private PublishedLabel requirePublished(Member member, String environment) {
+        var publication = find(member, environment);
+        if (publication == null) throw new Missing();
+        return publication;
+    }
+
+    private PublishedLabel find(Member member, String environment) {
         return db.query("""
-                SELECT env_id, label FROM environment_publications
+                SELECT label, publication_version FROM environment_publications
                 WHERE issuer = ? AND org_id = ? AND env_id = ? AND published
-                """, rs -> rs.next() ? new Environment(rs.getString(1), rs.getString(2)) : null,
+                """, rs -> rs.next() ? new PublishedLabel(rs.getString(1), rs.getLong(2)) : null,
                 member.issuer(), member.org(), environment);
+    }
+
+    static void validatePage(int page) {
+        if (page < 1) throw new InvalidInput(Input.PAGE, "Choose a valid catalogue page.");
     }
 
     private static String validateLabel(String supplied) {
