@@ -739,6 +739,23 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void requestHistoryRendersUtcAndHidesTheLocalTimeControlUntilJavaScriptRuns() throws Exception {
+        var requester = signIn("requester");
+        var submitted = Instant.parse("2026-12-09T00:15:00.123456Z");
+        var approved = Instant.parse("2026-12-09T00:45:00Z");
+        var events = List.of(new AccessRequests.Event("Pending", "requester", submitted, null),
+                new AccessRequests.Event("Approved", "reviewer", approved, null));
+        when(requests.detail(requester, id)).thenReturn(new AccessRequests.Detail(
+                new AccessRequests.Request("Payments", "requester", null, "Approved"), events, true, false,
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG));
+
+        assertThat(page(history)).contains("datetime=\"" + submitted + "\"", "9 Dec 2026, 00:15 UTC",
+                "datetime=\"" + approved + "\"", "9 Dec 2026, 00:45 UTC",
+                "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" hidden>",
+                "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
+    }
+
+    @Test
     void requesterDoesNotSeeTheReviewQueueLink() throws Exception {
         var requester = signIn("requester");
         when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true));
