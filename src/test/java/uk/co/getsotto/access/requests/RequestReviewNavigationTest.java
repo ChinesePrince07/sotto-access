@@ -577,6 +577,40 @@ class RequestReviewNavigationTest {
 
     @ParameterizedTest
     @ValueSource(ints = {1, 2})
+    void submitReopenAndWithdrawKeepTheCataloguePage(int cataloguePage) throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var environment = catalogue + "/env";
+        var query = cataloguePage > 1 ? "?page=" + cataloguePage : "";
+        var requestPath = history + query;
+        var pending = new AccessRequests.Page("Payments", new AccessRequests.Open(id, "Pending"), false, true,
+                ENVIRONMENT, MEMBERS, null, true);
+        when(requests.inspect(member, ORG, "env")).thenReturn(requestableEnvironment(null), pending);
+        when(requests.submit(member, ORG, "env", "handover")).thenReturn(pending);
+        when(requests.detail(member, id)).thenReturn(
+                detail("Payments", "Pending", true), detail("Payments", "Withdrawn", true));
+        when(requests.act(member, id, AccessRequests.Action.WITHDRAW)).thenReturn(true);
+
+        assertThat(page(environment + query)).contains("action=\"" + environment + "/requests" + query + "\"");
+        mvc.perform(post(environment + "/requests" + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "handover"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
+        assertThat(link(page(environment + query), "View your request")).isEqualTo(requestPath);
+
+        var open = page(requestPath);
+        assertThat(link(open, "Requestable environments")).isEqualTo(catalogue + query);
+        assertThat(open).contains("action=\"" + history + "/actions" + query + "\"",
+                "id=\"direct-request-link\" href=\"" + history + "\"");
+        mvc.perform(post(history + "/actions" + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "withdraw"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", requestPath));
+        var withdrawn = page(requestPath);
+        assertThat(withdrawn).contains("<dd>Withdrawn</dd>");
+        assertThat(link(withdrawn, "Requestable environments")).isEqualTo(catalogue + query);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
     void ownerCanReturnToTheCataloguePageAfterPublishing(int cataloguePage) throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";

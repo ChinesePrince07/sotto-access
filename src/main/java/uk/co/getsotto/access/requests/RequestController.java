@@ -124,7 +124,7 @@ class RequestController {
         }
         if (page.open() != null) {
             response.setStatus(303);
-            response.setHeader("Location", "/requests/" + page.open().id());
+            response.setHeader("Location", historyPath(page.open().id(), cataloguePage));
             return null;
         }
         if (page.problem() != null) model.addAttribute("reason", reason);
@@ -192,7 +192,7 @@ class RequestController {
             case "withdraw" -> AccessRequests.Action.WITHDRAW;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         };
-        var history = "/requests/" + id + (page > 1 ? "?page=" + page : "");
+        var history = historyPath(id, page);
         try {
             if (!requests.act(actor, id, decision)) {
                 String notice = decision == AccessRequests.Action.WITHDRAW
@@ -207,6 +207,10 @@ class RequestController {
         }
         request.setAttribute(View.RESPONSE_STATUS_ATTRIBUTE, HttpStatus.SEE_OTHER);
         return "redirect:" + history;
+    }
+
+    private static String historyPath(UUID id, int page) {
+        return "/requests/" + id + (page > 1 ? "?page=" + page : "");
     }
 
     @GetMapping(HISTORY)
