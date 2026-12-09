@@ -48,7 +48,7 @@ public class EnvironmentCatalogue {
             this.currentLabel = currentLabel;
         }
     }
-    enum Input { PAGE, ENVIRONMENT, LABEL }
+    enum Input { PAGE, SEARCH, ENVIRONMENT, LABEL }
 
     static final class InvalidInput extends RuntimeException {
         final Input input;
@@ -59,15 +59,17 @@ public class EnvironmentCatalogue {
         }
     }
 
-    Page list(SottoIdentity actor, String org, int page) throws Failure {
+    Page list(SottoIdentity actor, String org, int page, String search) throws Failure {
         Member member = connections.requireMember(org, actor);
         validatePage(page);
+        if (search.indexOf(0) >= 0) throw new InvalidInput(Input.SEARCH, "Enter a valid environment search term.");
         var rows = db.query("""
                 SELECT env_id, label FROM environment_publications JOIN available_organisation_connections USING (issuer, org_id)
                 WHERE issuer = ? AND org_id = ? AND published AND active_attempt = ?
+                    AND strpos(lower(label), lower(?)) > 0
                 ORDER BY lower(label), env_id LIMIT ? OFFSET ?
                 """, (rs, index) -> new Environment(rs.getString(1), rs.getString(2)),
-                member.issuer(), member.org(), member.activeAttempt(), PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
+                member.issuer(), member.org(), member.activeAttempt(), search, PAGE_SIZE + 1, (long) (page - 1) * PAGE_SIZE);
         var visible = new ArrayList<Environment>();
         for (Environment environment : rows.stream().limit(PAGE_SIZE).toList()) {
             if (member.scope().ownsEnvironment(environment.id())) visible.add(environment);

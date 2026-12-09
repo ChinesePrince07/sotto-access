@@ -23,7 +23,7 @@ public final class CatalogueViewFixture {
             throws Failure {
         var catalogue = mock(EnvironmentCatalogue.class);
         for (var entry : pages.entrySet()) {
-            when(catalogue.list(member, org, entry.getKey())).thenReturn(entry.getValue());
+            when(catalogue.list(member, org, entry.getKey(), "")).thenReturn(entry.getValue());
         }
         when(catalogue.publish(eq(member), eq(org), anyString(), anyString())).thenAnswer(call -> call.getArgument(2));
         return new CatalogueController(catalogue);

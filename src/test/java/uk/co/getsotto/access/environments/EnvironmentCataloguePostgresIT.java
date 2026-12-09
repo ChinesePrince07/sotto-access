@@ -56,18 +56,18 @@ class EnvironmentCataloguePostgresIT {
                 String org = tenant.issuer().equals(alice.issuer()) ? "other-team" : "team";
                 var other = authorised(db, connections, tenant, org);
                 when(other.ownsEnvironment("env")).thenReturn(true);
-                assertThat(catalogue.list(tenant, org, 1).entries()).isEmpty();
+                assertThat(catalogue.list(tenant, org, 1, "").entries()).isEmpty();
                 catalogue.publish(tenant, org, "env", "Their own label");
             }
 
             when(member.role()).thenReturn(ConnectionApi.Role.MEMBER);
-            assertThat(catalogue.list(alice, "team", 1).entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Payments staging"));
-            assertThat(catalogue.list(alice, "team", 1).canPublish()).isFalse();
+            assertThat(catalogue.list(alice, "team", 1, "").entries()).containsExactly(new EnvironmentCatalogue.Environment("env", "Payments staging"));
+            assertThat(catalogue.list(alice, "team", 1, "").canPublish()).isFalse();
             assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "New")).isInstanceOf(AccessDeniedException.class);
             when(member.ownsEnvironment("env")).thenReturn(false);
-            assertThat(catalogue.list(alice, "team", 1).entries()).isEmpty();
+            assertThat(catalogue.list(alice, "team", 1, "").entries()).isEmpty();
             when(member.ownsEnvironment("env")).thenThrow(mock(SottoClient.Failure.class));
-            assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(SottoClient.Failure.class);
+            assertThatThrownBy(() -> catalogue.list(alice, "team", 1, "")).isInstanceOf(SottoClient.Failure.class);
 
             doAnswer(call -> {
                 // The worker commits after the label was read, while an ownership response is in flight.
@@ -77,7 +77,7 @@ class EnvironmentCataloguePostgresIT {
                         """, alice.issuer());
                 return true;
             }).when(member).ownsEnvironment("env");
-            assertThatThrownBy(() -> catalogue.list(alice, "team", 1)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+            assertThatThrownBy(() -> catalogue.list(alice, "team", 1, "")).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
         }
     }
 
@@ -95,7 +95,7 @@ class EnvironmentCataloguePostgresIT {
             catalogue.editLabel(alice, "team", "env", original.version(), " Billing staging ");
             var edited = catalogue.labelForEdit(alice, "team", "env");
             assertThat(edited.version()).isGreaterThan(original.version());
-            assertThat(catalogue.list(alice, "team", 1).entries())
+            assertThat(catalogue.list(alice, "team", 1, "").entries())
                     .containsExactly(new EnvironmentCatalogue.Environment("env", "Billing staging"));
             assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", original.version(), "Stale edit"))
                     .isInstanceOfSatisfying(EnvironmentCatalogue.StaleEdit.class, stale -> assertThat(stale.current).isEqualTo(edited));
@@ -152,12 +152,57 @@ class EnvironmentCataloguePostgresIT {
             }
             when(member.role()).thenReturn(ConnectionApi.Role.MEMBER);
 
-            var first = catalogue.list(alice, "team", 1);
-            var second = catalogue.list(alice, "team", 2);
+            var first = catalogue.list(alice, "team", 1, "");
+            var second = catalogue.list(alice, "team", 2, "");
             assertThat(first.entries()).containsExactlyElementsOf(expected.subList(0, 12));
             assertThat(first.hasNext()).isTrue();
             assertThat(second.entries()).containsExactlyElementsOf(expected.subList(12, expected.size()));
             assertThat(second.hasNext()).isFalse();
+        }
+    }
+
+    @Test
+    void searchesPublishedLabelsBeforePagingAndKeepsOwnershipChecksWithinThePage() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var member = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, member);
+            var catalogue = fixture.catalogue();
+            var scope = authorised(fixture.db(), fixture.connections(), member, "team");
+            when(scope.ownsEnvironment(anyString())).thenReturn(true);
+            for (int i = 1; i <= 12; i++) {
+                catalogue.publish(member, "team", "accounts-" + i, "Accounts team " + i);
+                catalogue.publish(member, "team", "payments-" + i, "Payments staging %02d".formatted(i));
+            }
+            catalogue.publish(member, "team", "reporting", "Reporting staging");
+            catalogue.publish(member, "team", "warehouse", "Warehouse staging %_");
+            catalogue.publish(member, "team", "removed", "Archived staging");
+            fixture.db().update("UPDATE environment_publications SET published = false WHERE issuer = ? AND org_id = 'team' AND env_id = 'removed'",
+                    member.issuer());
+            var otherTeam = authorised(fixture.db(), fixture.connections(), member, "other-team");
+            when(otherTeam.ownsEnvironment("other")).thenReturn(true);
+            catalogue.publish(member, "other-team", "other", "Other team's staging");
+            when(scope.role()).thenReturn(ConnectionApi.Role.MEMBER);
+            when(scope.ownsEnvironment("payments-2")).thenReturn(false);
+            clearInvocations(scope);
+
+            assertThat(catalogue.list(member, "team", 1, "").entries()).hasSize(12)
+                    .allSatisfy(environment -> assertThat(environment.label()).startsWith("Accounts team "));
+            clearInvocations(scope);
+            var first = catalogue.list(member, "team", 1, "STAGING");
+            assertThat(first.entries()).extracting(EnvironmentCatalogue.Environment::id)
+                    .containsExactly("payments-1", "payments-3", "payments-4", "payments-5", "payments-6",
+                            "payments-7", "payments-8", "payments-9", "payments-10", "payments-11", "payments-12");
+            assertThat(first.hasNext()).isTrue();
+            assertThat(first.canPublish()).isFalse();
+            verify(scope, times(12)).ownsEnvironment(anyString());
+            verify(scope, never()).ownsEnvironment("reporting");
+
+            var second = catalogue.list(member, "team", 2, "STAGING");
+            assertThat(second.entries()).extracting(EnvironmentCatalogue.Environment::id)
+                    .containsExactly("reporting", "warehouse");
+            assertThat(second.hasNext()).isFalse();
+            assertThat(catalogue.list(member, "team", 1, "%_").entries())
+                    .containsExactly(new EnvironmentCatalogue.Environment("warehouse", "Warehouse staging %_"));
         }
     }
 
