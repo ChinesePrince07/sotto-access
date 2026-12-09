@@ -157,6 +157,8 @@ request**. Reviewers can decide without holding the environment key.
 
 Approval records the decision. An admin or owner who holds the environment key
 can then choose **Open environment in Sotto** and share it with the requester.
+Use **Awaiting grant** in **Review queue** to find approved requests and open
+their grant instructions.
 If the last reviewer leaves while a request is pending, another eligible
 reviewer can pick up the same request later.
 

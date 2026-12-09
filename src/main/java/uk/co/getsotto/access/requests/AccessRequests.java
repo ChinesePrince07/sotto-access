@@ -190,6 +190,14 @@ class AccessRequests {
     }
 
     QueuePage queue(SottoIdentity actor, String org, int page) {
+        return queue(actor, org, page, "Pending");
+    }
+
+    QueuePage awaitingGrant(SottoIdentity actor, String org, int page) {
+        return queue(actor, org, page, Action.APPROVE.outcome);
+    }
+
+    private QueuePage queue(SottoIdentity actor, String org, int page, String state) {
         Member member = connections.requireMember(org, actor);
         if (!member.scope().role().isAdminOrOwner()) throw new AccessDeniedException("Reviewer role required");
         var policy = eligibility(actor, org, member.activeAttempt());
@@ -199,10 +207,10 @@ class AccessRequests {
                 SELECT r.id, r.label, r.requester_id, submission.recorded_at FROM access_requests r
                 JOIN available_organisation_connections c USING (issuer, org_id)
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
-                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = 'Pending' AND r.requester_id <> ?
+                WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = ? AND r.requester_id <> ?
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
                 """, (rs, i) -> new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()),
-                member.issuer(), member.org(), member.activeAttempt(), actor.userId(), pageSize + 1, (page - 1L) * pageSize);
+                member.issuer(), member.org(), member.activeAttempt(), state, actor.userId(), pageSize + 1, (page - 1L) * pageSize);
         return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
     }
 

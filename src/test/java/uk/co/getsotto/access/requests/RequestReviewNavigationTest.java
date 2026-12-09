@@ -45,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RequestReviewNavigationTest {
     private static final String ORG = "test-org";
     private static final String QUEUE = "/orgs/" + ORG + "/reviews";
+    private static final String AWAITING_GRANT = QUEUE + "/awaiting-grant";
     private static final String NEXT_REVIEW = QUEUE + "/next";
     private static final String REVIEW_NEXT_LABEL = "Review next pending request";
     private static final String STALE_REVIEW_NOTICE = "Access skipped your decision because the request had already changed.";
@@ -419,6 +420,45 @@ class RequestReviewNavigationTest {
                 .andExpect(header().string("Location", catalogue + pageQuery))
                 .andExpect(flash().attribute("unpublished", true));
         verify(unpublication).confirm(owner, ORG, "env", 7L);
+    }
+
+    @Test
+    void reviewQueueOffersTheAwaitingGrantView() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        var pending = page(QUEUE);
+        assertThat(link(pending, "Awaiting grant")).isEqualTo(AWAITING_GRANT);
+        assertThat(pending).contains("href=\"" + QUEUE + "\" aria-current=\"page\">Pending requests</a>");
+    }
+
+    @Test
+    void awaitingGrantKeepsItsOwnPaginationAndLinksToRequestHistory() throws Exception {
+        var reviewer = signIn("reviewer");
+        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", Instant.EPOCH);
+        when(requests.awaitingGrant(reviewer, ORG, 2)).thenReturn(new AccessRequests.QueuePage(List.of(entry), true, false));
+        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Approved", false));
+
+        assertThat(page(AWAITING_GRANT + "?page=2")).contains(
+                "<h1>Awaiting grant</h1>",
+                "href=\"" + AWAITING_GRANT + "\" aria-current=\"page\">Awaiting grant</a>",
+                "href=\"" + QUEUE + "\">Pending requests</a>",
+                "href=\"" + AWAITING_GRANT + "?page=1\">Previous page</a>",
+                "href=\"" + AWAITING_GRANT + "?page=3\">Next page</a>",
+                "Review actions are unavailable.").containsPattern("<a href=\"" + Pattern.quote(history)
+                        + "\"\\s+aria-label=\"Payments, requested by member-alex\">Payments</a>");
+        assertThat(page(history)).contains("<dd>Approved</dd>", "Open environment in Sotto");
+    }
+
+    @Test
+    void anEmptyAwaitingGrantPageLinksBackToItsFirstPage() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.awaitingGrant(reviewer, ORG, 3)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
+
+        assertThat(page(AWAITING_GRANT + "?page=3"))
+                .contains("No approved requests awaiting a grant on this page.",
+                        "href=\"" + AWAITING_GRANT + "\">Go to first page</a>",
+                        "href=\"" + AWAITING_GRANT + "?page=2\">Previous page</a>");
     }
 
     @Test

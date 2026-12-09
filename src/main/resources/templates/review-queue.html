@@ -3,21 +3,27 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Review queue · Sotto Access</title>
+    <title th:text="${awaitingGrant ? 'Awaiting grant · Sotto Access' : 'Review queue · Sotto Access'}"></title>
     <link rel="stylesheet" href="/css/access.css">
 </head>
 <body>
-<main>
+<main th:with="pendingPath=@{/orgs/{org}/reviews(org=${org})},
+               awaitingPath=@{/orgs/{org}/reviews/awaiting-grant(org=${org})},
+               queuePath=${awaitingGrant ? awaitingPath : pendingPath}">
     <a th:href="@{/orgs/{org}/environments(org=${org})}">Requestable environments</a>
-    <h1>Review queue</h1>
+    <h1 th:text="${awaitingGrant ? 'Awaiting grant' : 'Review queue'}"></h1>
+    <nav aria-label="Request queues">
+        <a th:href="${pendingPath}" th:aria-current="${awaitingGrant ? null : 'page'}">Pending requests</a>
+        <a th:href="${awaitingPath}" th:aria-current="${awaitingGrant ? 'page' : null}">Awaiting grant</a>
+    </nav>
     <p th:unless="${queue.reviewAllowed}">Your current Sotto Cloud eligibility allows reading request history. Review actions are unavailable.</p>
     <p th:if="${queue.entries.isEmpty()}">
-        No pending requests to review on this page.
-        <a th:if="${page > 2}" th:href="@{/orgs/{org}/reviews(org=${org})}">Go to first page</a>
+        <th:block th:text="${awaitingGrant ? 'No approved requests awaiting a grant on this page.' : 'No pending requests to review on this page.'}"></th:block>
+        <a th:if="${page > 2}" th:href="${queuePath}">Go to first page</a>
     </p>
     <ul th:unless="${queue.entries.isEmpty()}">
         <li th:each="entry : ${queue.entries}">
-            <a th:href="${page > 1}
+            <a th:href="${!awaitingGrant and page > 1}
                        ? @{/requests/{id}(id=${entry.id},page=${page})}
                        : @{/requests/{id}(id=${entry.id})}"
                th:aria-label="|${entry.label}, requested by ${entry.requester}|" th:text="${entry.label}"></a>
@@ -26,8 +32,8 @@
         </li>
     </ul>
     <nav aria-label="Review queue pages" th:if="${page > 1 or queue.hasNext}">
-        <a th:if="${page > 1}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page - 1})}">Previous page</a>
-        <a th:if="${queue.hasNext}" th:href="@{/orgs/{org}/reviews(org=${org},page=${page + 1})}">Next page</a>
+        <a th:if="${page > 1}" th:href="${queuePath + '?page=' + (page - 1)}">Previous page</a>
+        <a th:if="${queue.hasNext}" th:href="${queuePath + '?page=' + (page + 1)}">Next page</a>
     </nav>
 </main>
 </body>

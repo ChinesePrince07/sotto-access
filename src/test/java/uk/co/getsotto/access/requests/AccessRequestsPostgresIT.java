@@ -235,11 +235,13 @@ class AccessRequestsPostgresIT {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         var scope = authorise(reviewer, ConnectionApi.Role.MEMBER);
         assertThatThrownBy(() -> requests.queue(reviewer, org, 1)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> requests.awaitingGrant(reviewer, org, 1)).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE)).isInstanceOf(AccessRequests.Missing.class);
         when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);
         authorise(actor, ConnectionApi.Role.OWNER);
         assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
         assertThat(requests.queue(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(id);
+        assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).isEmpty();
         assertThatThrownBy(() -> requests.act(actor, id, DECLINE)).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> requests.act(reviewer, id, WITHDRAW)).isInstanceOf(AccessDeniedException.class);
 
@@ -252,7 +254,10 @@ class AccessRequestsPostgresIT {
         assertThat(approved.request().state()).isEqualTo("Approved");
         assertThat(approved.canWithdraw()).isTrue();
         assertThat(requests.queue(reviewer, org, 1).entries()).isEmpty();
+        assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(id);
+        assertThat(requests.awaitingGrant(actor, org, 1).entries()).isEmpty();
         assertThat(requests.act(actor, id, WITHDRAW)).isTrue();
+        assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).isEmpty();
         assertThat(requests.act(actor, id, WITHDRAW)).isFalse();
         var withdrawn = requests.detail(reviewer, id);
         assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
@@ -261,7 +266,7 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
-    void queueShowsTheOldestPendingRequestsFirstAcrossPages() {
+    void pendingAndAwaitingGrantQueuesOrderRequestsBySubmissionAcrossPages() {
         authorise(actor, ConnectionApi.Role.OWNER);
         requests.submit(actor, org, "env", null);
         var ids = new ArrayList<UUID>();
@@ -277,6 +282,11 @@ class AccessRequestsPostgresIT {
         var second = requests.queue(actor, org, 2);
         assertThat(second.hasNext()).isFalse();
         assertThat(second.entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(ids.getLast());
+
+        for (UUID id : ids) requests.act(actor, id, APPROVE);
+        assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
+        assertThat(requests.awaitingGrant(actor, org, 1)).isEqualTo(first);
+        assertThat(requests.awaitingGrant(actor, org, 2)).isEqualTo(second);
     }
 
     @Test
@@ -401,7 +411,12 @@ class AccessRequestsPostgresIT {
         when(connections.readiness(org, actor, "other")).thenReturn(eligible);
         UUID otherTeam = requests.submit(actor, otherOrg, "env", null).open().id();
         UUID otherEnv = requests.submit(actor, org, "other", null).open().id();
+        when(connections.requireMember(otherOrg, manager))
+                .thenReturn(new OrganisationConnections.Member(actor.issuer(), otherOrg, attempt, role));
+        assertThat(requests.act(manager, otherTeam, APPROVE)).isTrue();
 
+        assertThat(requests.awaitingGrant(manager, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(approved);
         var preview = publication.preview(manager, org, "env");
         assertThat(preview.pending()).isOne();
         assertThat(preview.approved()).isOne();
@@ -412,9 +427,11 @@ class AccessRequestsPostgresIT {
         when(role.role()).thenReturn(ConnectionApi.Role.OWNER);
         publication.confirm(manager, org, "env", preview.version());
         publication.confirm(manager, org, "env", preview.version());
+        assertThat(requests.awaitingGrant(manager, org, 1).entries()).isEmpty();
         assertThatThrownBy(() -> requests.submit(actor, org, "env", null)).isInstanceOf(AccessRequests.Missing.class);
         assertThatThrownBy(() -> publication.preview(manager, org, "env")).isInstanceOf(AccessRequests.Missing.class);
-        assertThat(requests.detail(actor, otherTeam).request().state()).isEqualTo("Pending");
+        assertThat(requests.awaitingGrant(manager, otherOrg, 1).entries()).extracting(AccessRequests.QueueEntry::id)
+                .containsExactly(otherTeam);
         assertThat(requests.detail(actor, otherEnv).request().state()).isEqualTo("Pending");
         var history = requests.detail(actor, approved);
         assertThat(history.request().state()).isEqualTo("Closed");
@@ -521,12 +538,15 @@ class AccessRequestsPostgresIT {
         UUID approved = requests.submit(actor, org, "env", null).open().id();
         when(connections.checkGrant(org, "env", "alice")).thenAnswer(call -> {
             requests.act(reviewer, approved, APPROVE);
+            assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
+                    .containsExactly(approved);
             return granted;
         });
         Instant now = Instant.now().plusSeconds(10);
         worker(now).checkDue();
         var history = requests.detail(actor, approved).history();
         assertThat(history).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Fulfilled");
+        assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).isEmpty();
         assertThat(history.get(1).actor()).isEqualTo("reviewer");
         assertThat(history.getLast().actor()).isNull();
 

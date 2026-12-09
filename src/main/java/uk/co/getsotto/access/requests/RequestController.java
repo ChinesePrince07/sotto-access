@@ -33,6 +33,7 @@ class RequestController {
     private static final String ENVIRONMENT = CATALOGUE + "/{environment}";
     private static final String UNPUBLISH = ENVIRONMENT + "/unpublish";
     private static final String QUEUE = "/orgs/{org}/reviews";
+    private static final String AWAITING_GRANT = QUEUE + "/awaiting-grant";
     private static final String NEXT_REVIEW = QUEUE + "/next";
     private static final String HISTORY = "/requests/{id}";
     private static final String ACTIONS = HISTORY + "/actions";
@@ -155,8 +156,19 @@ class RequestController {
     @GetMapping(QUEUE)
     String queue(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        return queuePage(org, page, actor, model, false);
+    }
+
+    @GetMapping(AWAITING_GRANT)
+    String awaitingGrant(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
+            @AuthenticationPrincipal SottoIdentity actor, Model model) {
+        return queuePage(org, page, actor, model, true);
+    }
+
+    private String queuePage(String org, int page, SottoIdentity actor, Model model, boolean awaitingGrant) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        model.addAttribute("queue", requests.queue(actor, org, page));
+        model.addAttribute("queue", awaitingGrant ? requests.awaitingGrant(actor, org, page) : requests.queue(actor, org, page));
+        model.addAttribute("awaitingGrant", awaitingGrant);
         model.addAttribute("page", page);
         model.addAttribute("org", org);
         return "review-queue";
@@ -238,6 +250,7 @@ class RequestController {
         var route = String.valueOf(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE));
         var heading = switch (route) {
             case QUEUE, NEXT_REVIEW -> "Review queue";
+            case AWAITING_GRANT -> "Awaiting grant";
             case HISTORY, ACTIONS -> "Request history";
             default -> "Requestable environments";
         };
