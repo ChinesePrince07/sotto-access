@@ -183,7 +183,7 @@ class RequestController {
 
     @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
-            @AuthenticationPrincipal SottoIdentity actor,
+            @RequestParam(required = false) String declineNote, @AuthenticationPrincipal SottoIdentity actor,
             HttpServletRequest request, HttpServletResponse response, Model model, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
@@ -194,12 +194,17 @@ class RequestController {
         };
         var history = historyPath(id, page);
         try {
-            if (!requests.act(actor, id, decision)) {
+            if (!requests.act(actor, id, decision, declineNote)) {
                 String notice = decision == AccessRequests.Action.WITHDRAW
                         ? "Access skipped your withdrawal because the request had already changed."
                         : "Access skipped your decision because the request had already changed.";
                 redirect.addFlashAttribute("requestActionNotice", notice);
             }
+        } catch (AccessRequests.InvalidDeclineNote invalid) {
+            response.setStatus(400);
+            model.addAttribute("declineNoteError", invalid.getMessage());
+            model.addAttribute("declineNote", declineNote);
+            return detail(id, page, null, actor, model);
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", history);
             model.addAttribute("returnLabel", "Return to request");

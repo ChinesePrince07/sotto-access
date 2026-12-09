@@ -36,7 +36,7 @@ class AccessRequests {
         public boolean canSubmit() { return submissionAllowed && open == null && !grantPresent && reviewerAvailable; }
     }
     record Request(String label, String requester, String reason, String state) {}
-    record Event(String state, String actor, Instant at, String closureReason) {}
+    record Event(String state, String actor, Instant at, String closureReason, String declineNote) {}
     record Detail(Request request, List<Event> history, boolean mine, boolean needsReviewer, URI environmentUrl,
                   URI membersUrl, Eligibility eligibility, String org, String environmentId) {
         public boolean canReview() { return !mine && eligibility.review() && request.state().equals("Pending"); }
@@ -63,6 +63,9 @@ class AccessRequests {
     }
     static final class Missing extends RuntimeException {}
     static final class EligibilityDenied extends RuntimeException {}
+    static final class InvalidDeclineNote extends RuntimeException {
+        InvalidDeclineNote() { super("Use up to 500 characters of plain text for the decline note."); }
+    }
 
     private Eligibility eligibility(SottoIdentity actor, String org, UUID attempt) {
         return connections.cloudPolicyEnabled() ? connections.eligibility(org, actor, attempt) : SELF_HOSTED;
@@ -101,7 +104,7 @@ class AccessRequests {
             Open open = open(target);
             String problem = null;
             if (submit && open == null && !facts.grantPresent() && facts.reviewerAvailable()) {
-                if (validReason(reason)) {
+                if (validShortText(reason)) {
                     // A concurrent winner may already have closed by the time we can see it.
                     do {
                         open = insert(target, label, reason);
@@ -115,8 +118,8 @@ class AccessRequests {
         });
     }
 
-    private static boolean validReason(String reason) {
-        return reason == null || (reason.codePointCount(0, reason.length()) <= 500 && reason.codePoints().noneMatch(
+    private static boolean validShortText(String text) {
+        return text == null || (text.codePointCount(0, text.length()) <= 500 && text.codePoints().noneMatch(
                 c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'));
     }
 
@@ -162,7 +165,7 @@ class AccessRequests {
         }
     }
 
-    boolean act(SottoIdentity actor, UUID id, Action action) {
+    boolean act(SottoIdentity actor, UUID id, Action action, String declineNote) {
         var ref = reference(actor, id);
         Member member = memberForRequest(actor, ref.org());
         boolean mine = ref.requester().equals(actor.userId());
@@ -180,13 +183,21 @@ class AccessRequests {
                     """, rs -> rs.next() ? rs.getString(1) : null, id, member.issuer(), member.org(), ref.requester(), member.activeAttempt());
             if (state == null) throw new Missing();
             if (!action.accepts(state)) return false;
+            String note = action == Action.DECLINE ? validateDeclineNote(declineNote) : null;
             db.update("UPDATE access_requests SET state = ? WHERE id = ?", action.outcome, id);
             db.update("""
-                    INSERT INTO request_history (request_id, state, actor_id, recorded_at)
-                    VALUES (?, ?, ?, clock_timestamp())
-                    """, id, action.outcome, actor.userId());
+                    INSERT INTO request_history (request_id, state, actor_id, recorded_at, decline_note)
+                    VALUES (?, ?, ?, clock_timestamp(), ?)
+                    """, id, action.outcome, actor.userId(), note);
             return true;
         });
+    }
+
+    private static String validateDeclineNote(String supplied) {
+        if (supplied == null) return null;
+        String note = supplied.replace("\r\n", "\n").replace('\r', '\n');
+        if (!validShortText(note)) throw new InvalidDeclineNote();
+        return note.isBlank() ? null : note.strip();
     }
 
     QueuePage queue(SottoIdentity actor, String org, int page) {
@@ -248,8 +259,11 @@ class AccessRequests {
                     """, rs -> rs.next() ? new Request(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)) : null,
                     actor.issuer(), ref.org(), id, ref.requester(), viewer.activeAttempt());
             if (request == null) throw new Missing();
-            var history = db.query("SELECT state, actor_id, recorded_at, closure_reason FROM request_history WHERE request_id = ? ORDER BY id",
-                    (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(), rs.getString(4)), id);
+            var history = db.query("""
+                    SELECT state, actor_id, recorded_at, closure_reason, decline_note
+                    FROM request_history WHERE request_id = ? ORDER BY id
+                    """, (rs, i) -> new Event(rs.getString(1), rs.getString(2), rs.getTimestamp(3).toInstant(),
+                    rs.getString(4), rs.getString(5)), id);
             return new Detail(request, history, mine, viewer.needsReviewer() && request.state().equals("Pending"),
                     organisation.resolve("environments/" + ref.env()), organisation.resolve("members"), policy, ref.org(), ref.env());
         });
