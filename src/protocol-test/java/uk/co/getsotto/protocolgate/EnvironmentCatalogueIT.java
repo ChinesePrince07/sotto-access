@@ -47,10 +47,10 @@ class EnvironmentCatalogueIT {
                 var result = publish(bobWeb, catalogue, token, env, "Payments <staging>");
                 assertThat(result.statusCode()).isEqualTo(303);
                 assertThat(SETUP.resolve(location(result))).isEqualTo(shared);
-                String search = "?q=Payments%20%3Cstaging%3E";
-                var ownerView = signInAt(aliceWeb, alice, URI.create(shared + search));
+                String searchQuery = "?q=Payments%20%3Cstaging%3E";
+                var ownerView = signInAt(aliceWeb, alice, URI.create(shared + searchQuery));
                 assertThat(ownerView.body()).contains("<h1>Payments &lt;staging&gt;</h1>",
-                        "href=\"" + catalogue.getPath() + search + "\">Requestable environments</a>")
+                        "href=\"" + catalogue.getPath() + searchQuery + "\">Requestable environments</a>")
                         .doesNotContain("enc_vault_key", "enc_name");
 
                 call(api, bobMember, "POST", alice.cookie(), "{\"role\":\"member\",\"expected_role\":\"admin\"}", 200);
