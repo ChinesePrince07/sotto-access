@@ -23,6 +23,7 @@ import org.springframework.web.servlet.View;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
 import org.springframework.web.util.UriComponentsBuilder;
+import uk.co.getsotto.access.environments.CatalogueNavigation;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 
@@ -50,13 +51,15 @@ class RequestController {
     @GetMapping(ENVIRONMENT)
     String intake(@PathVariable String org, @PathVariable String environment,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
+            @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model,
             HttpServletRequest request, HttpServletResponse response) {
         if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var navigation = CatalogueNavigation.from(cataloguePage, search);
         try {
-            return environmentPage(org, environment, requests.inspect(actor, org, environment), cataloguePage, model);
+            return environmentPage(org, environment, requests.inspect(actor, org, environment), navigation, model);
         } catch (AccessRequests.Missing failure) {
-            return missingEnvironment(org, cataloguePage, request, response, model);
+            return missingEnvironment(org, navigation, request, response, model);
         }
     }
 
@@ -101,55 +104,53 @@ class RequestController {
         return new ModelAndView("catalogue-message", Map.of(
                 "heading", "Unpublish environment",
                 "message", PAGE_UNAVAILABLE), HttpStatus.NOT_FOUND)
-                .addAllObjects(returnToCatalogue(org, page));
+                .addAllObjects(returnToCatalogue(org, CatalogueNavigation.from(page, "")));
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
     String submit(@PathVariable String org, @PathVariable String environment, @RequestParam(required = false) String reason,
             @RequestParam(name = "page", defaultValue = "1") int cataloguePage,
+            @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model,
             HttpServletRequest request, HttpServletResponse response) {
         if (cataloguePage < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var navigation = CatalogueNavigation.from(cataloguePage, search);
         AccessRequests.Page page;
         try {
             page = requests.submit(actor, org, environment, reason);
         } catch (AccessRequests.Missing failure) {
-            return missingEnvironment(org, cataloguePage, request, response, model);
+            return missingEnvironment(org, navigation, request, response, model);
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
-            var destination = UriComponentsBuilder.fromPath(ENVIRONMENT);
-            if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
-            model.addAttribute("returnPath", destination.encode().buildAndExpand(org, environment).toUriString());
+            model.addAttribute("returnPath", navigation.path(ENVIRONMENT, org, environment));
             model.addAttribute("returnLabel", "Return to environment");
             return message(request, response, model, 503, unavailableMessage(failure));
         }
         if (page.open() != null) {
             response.setStatus(303);
-            response.setHeader("Location", historyPath(page.open().id(), cataloguePage));
+            response.setHeader("Location", navigation.path(HISTORY, page.open().id()));
             return null;
         }
         if (page.problem() != null) model.addAttribute("reason", reason);
         response.setStatus(page.problem() == null ? 409 : 400);
-        return environmentPage(org, environment, page, cataloguePage, model);
+        return environmentPage(org, environment, page, navigation, model);
     }
 
-    private String missingEnvironment(String org, int cataloguePage,
+    private String missingEnvironment(String org, CatalogueNavigation navigation,
             HttpServletRequest request, HttpServletResponse response, Model model) {
-        model.addAllAttributes(returnToCatalogue(org, cataloguePage));
+        model.addAllAttributes(returnToCatalogue(org, navigation));
         return missing(request, response, model);
     }
 
-    private Map<String, String> returnToCatalogue(String org, int cataloguePage) {
-        var destination = UriComponentsBuilder.fromPath(CATALOGUE);
-        if (cataloguePage > 1) destination.queryParam("page", cataloguePage);
-        return Map.of("returnPath", destination.encode().buildAndExpand(org).toUriString(),
-                "returnLabel", "Return to catalogue");
+    private Map<String, String> returnToCatalogue(String org, CatalogueNavigation navigation) {
+        return Map.of("returnPath", navigation.path(CATALOGUE, org), "returnLabel", "Return to catalogue");
     }
 
-    private String environmentPage(String org, String environment, AccessRequests.Page page, int cataloguePage, Model model) {
+    private String environmentPage(String org, String environment, AccessRequests.Page page,
+            CatalogueNavigation navigation, Model model) {
         model.addAttribute("org", org);
         model.addAttribute("environment", environment);
         model.addAttribute("page", page);
-        model.addAttribute("cataloguePage", cataloguePage);
+        model.addAttribute("navigation", navigation);
         return "published-environment";
     }
 
@@ -183,7 +184,8 @@ class RequestController {
 
     @PostMapping(path = ACTIONS, consumes = "application/x-www-form-urlencoded")
     String act(@PathVariable UUID id, @RequestParam String action, @RequestParam(defaultValue = "1") int page,
-            @RequestParam(required = false) String declineNote, @AuthenticationPrincipal SottoIdentity actor,
+            @RequestParam(name = "q", defaultValue = "") String search, @RequestParam(required = false) String declineNote,
+            @AuthenticationPrincipal SottoIdentity actor,
             HttpServletRequest request, HttpServletResponse response, Model model, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         var decision = switch (action) {
@@ -192,7 +194,8 @@ class RequestController {
             case "withdraw" -> AccessRequests.Action.WITHDRAW;
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         };
-        var history = historyPath(id, page);
+        var navigation = CatalogueNavigation.from(page, decision == AccessRequests.Action.WITHDRAW ? search : "");
+        var history = navigation.path(HISTORY, id);
         try {
             if (!requests.act(actor, id, decision, declineNote)) {
                 String notice = decision == AccessRequests.Action.WITHDRAW
@@ -204,7 +207,7 @@ class RequestController {
             response.setStatus(400);
             model.addAttribute("declineNoteError", invalid.getMessage());
             model.addAttribute("declineNote", declineNote);
-            return detail(id, page, null, actor, model);
+            return detail(id, page, null, "", actor, model);
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", history);
             model.addAttribute("returnLabel", "Return to request");
@@ -214,18 +217,17 @@ class RequestController {
         return "redirect:" + history;
     }
 
-    private static String historyPath(UUID id, int page) {
-        return "/requests/" + id + (page > 1 ? "?page=" + page : "");
-    }
-
     @GetMapping(HISTORY)
     String detail(@PathVariable UUID id, @RequestParam(defaultValue = "1") int page,
             @RequestParam(required = false) Integer awaitingGrantPage,
+            @RequestParam(name = "q", defaultValue = "") String search,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
         if (page < 1 || (awaitingGrantPage != null && awaitingGrantPage < 1)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        model.addAttribute("detail", requests.detail(actor, id));
+        var detail = requests.detail(actor, id);
+        model.addAttribute("detail", detail);
+        if (detail.mine()) model.addAttribute("navigation", CatalogueNavigation.from(page, search));
         model.addAttribute("id", id);
         model.addAttribute("page", page);
         model.addAttribute("awaitingGrantPage", awaitingGrantPage);

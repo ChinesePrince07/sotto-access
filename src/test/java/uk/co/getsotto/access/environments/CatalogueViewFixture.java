@@ -21,9 +21,14 @@ public final class CatalogueViewFixture {
 
     public static Object controller(SottoIdentity member, String org, Map<Integer, EnvironmentCatalogue.Page> pages)
             throws Failure {
+        return controller(member, org, pages, "");
+    }
+
+    public static Object controller(SottoIdentity member, String org, Map<Integer, EnvironmentCatalogue.Page> pages,
+            String search) throws Failure {
         var catalogue = mock(EnvironmentCatalogue.class);
         for (var entry : pages.entrySet()) {
-            when(catalogue.list(member, org, entry.getKey(), "")).thenReturn(entry.getValue());
+            when(catalogue.list(member, org, entry.getKey(), search)).thenReturn(entry.getValue());
         }
         when(catalogue.publish(eq(member), eq(org), anyString(), anyString())).thenAnswer(call -> call.getArgument(2));
         return new CatalogueController(catalogue);

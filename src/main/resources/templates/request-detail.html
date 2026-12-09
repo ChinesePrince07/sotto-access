@@ -49,12 +49,9 @@
                     : @{/orgs/{org}/reviews(org=${detail.org})}">Review queue</a>
     </p>
     <p th:if="${detail.mine}">
-        <a th:if="${detail.request.state == 'Withdrawn'}" th:href="${page > 1}
-                    ? @{/orgs/{org}/environments/{env}(org=${detail.org},env=${detail.environmentId},page=${page})}
-                    : @{/orgs/{org}/environments/{env}(org=${detail.org},env=${detail.environmentId})}">Open published environment</a>
-        <a th:href="${page > 1}
-                    ? @{/orgs/{org}/environments(org=${detail.org},page=${page})}
-                    : @{/orgs/{org}/environments(org=${detail.org})}">Requestable environments</a>
+        <a th:if="${detail.request.state == 'Withdrawn'}"
+           th:href="@{${navigation.path('/orgs/{org}/environments/{env}', detail.org, detail.environmentId)}}">Open published environment</a>
+        <a th:href="@{${navigation.path('/orgs/{org}/environments', detail.org)}}">Requestable environments</a>
     </p>
     <section th:if="${detail.request.state == 'Approved'}">
         <h2>Awaiting grant in Sotto</h2>
@@ -65,8 +62,7 @@
         <p>Sotto confirmed the requester held the grant at the time shown in the history.</p>
         <a th:href="${detail.environmentUrl}">Open in Sotto</a>
     </section>
-    <form th:if="${detail.canWithdraw()}" method="post"
-          th:action="${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
+    <form th:if="${detail.canWithdraw()}" method="post" th:action="@{${navigation.path('/requests/{id}/actions', id)}}">
         <button type="submit" name="action" value="withdraw">Withdraw request</button>
     </form>
     <p th:if="${detail.canReviewNext()}">
