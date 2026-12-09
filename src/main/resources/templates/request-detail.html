@@ -29,7 +29,10 @@
         <button type="submit" name="action" value="decline">Decline request</button>
     </form>
     <p th:if="${!detail.mine}">
-        <a th:href="${page > 1}
+        <a th:if="${awaitingGrantPage != null}" th:href="${awaitingGrantPage > 1}
+                    ? @{/orgs/{org}/reviews/awaiting-grant(org=${detail.org},page=${awaitingGrantPage})}
+                    : @{/orgs/{org}/reviews/awaiting-grant(org=${detail.org})}">Back to awaiting grant</a>
+        <a th:unless="${awaitingGrantPage != null}" th:href="${page > 1}
                     ? @{/orgs/{org}/reviews(org=${detail.org},page=${page})}
                     : @{/orgs/{org}/reviews(org=${detail.org})}">Review queue</a>
     </p>

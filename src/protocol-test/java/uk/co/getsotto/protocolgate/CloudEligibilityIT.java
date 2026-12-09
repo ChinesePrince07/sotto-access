@@ -96,11 +96,14 @@ class CloudEligibilityIT {
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
                 assertThat(request(reviewerWeb, approved, null).body()).contains(
                         "Awaiting grant in Sotto", "href=\"" + nextReview.getPath() + "\">Review next pending request</a>");
-                try (var grantWeb = browser()) {
+                try (var grantWeb = browser(); var fresh = browser()) {
                     var handover = signInAt(grantWeb, owner, awaitingGrant);
-                    assertThat(handover.body()).contains("Payments", "href=\"" + approved.getPath() + "\"")
+                    var fromQueue = URI.create(approved + "?awaitingGrantPage=1");
+                    assertThat(handover.body()).contains("Payments", "href=\"" + fromQueue.getRawPath() + "?awaitingGrantPage=1\"")
                             .doesNotContain("Reporting", "private handover");
-                    assertThat(request(grantWeb, approved, null).body()).contains("Open environment in Sotto");
+                    assertThat(signInAt(fresh, owner, fromQueue).body()).contains("Open environment in Sotto",
+                            "href=\"" + awaitingGrant.getPath() + "\">Back to awaiting grant</a>",
+                            "id=\"direct-request-link\" href=\"" + approved.getPath() + "\"");
                 }
                 var memberQueue = request(memberWeb, awaitingGrant, null);
                 assertThat(memberQueue.statusCode()).isEqualTo(403);

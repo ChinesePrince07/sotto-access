@@ -4,6 +4,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -20,6 +21,30 @@ class LoginBoundaryTest {
     private static final String UNPUBLICATION = ENVIRONMENT + "/unpublish";
     private static final String EDIT_LABEL = ENVIRONMENT + "/edit-label";
     private static final String REQUEST = "/requests/12345678-1234-1234-1234-123456789abc";
+
+    @Test
+    void signInCarriesTheAwaitingGrantPageOnRequestHistoryOnly() throws Exception {
+        var request = new MockHttpServletRequest("GET", REQUEST);
+        request.addParameter("awaitingGrantPage", "2");
+        request.addParameter("filter", "old");
+        var response = new MockHttpServletResponse();
+        LoginBoundary.startSignIn(request, response);
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + REQUEST + "?awaitingGrantPage=2");
+        assertThat(LoginBoundary.allowed(CATALOGUE + "?awaitingGrantPage=2")).isFalse();
+    }
+
+    @Test
+    void signInRefusesInvalidOrAmbiguousAwaitingGrantPages() throws Exception {
+        for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"1", "2"})) {
+            var request = new MockHttpServletRequest("GET", REQUEST);
+            request.addParameter("awaitingGrantPage", pages);
+            var response = new MockHttpServletResponse();
+            LoginBoundary.startSignIn(request, response);
+            assertThat(response.getStatus()).isEqualTo(400);
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {QUEUE, AWAITING_GRANT, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})

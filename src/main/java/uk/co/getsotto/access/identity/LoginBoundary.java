@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import jakarta.servlet.FilterChain;
@@ -19,11 +20,15 @@ final class LoginBoundary extends OncePerRequestFilter {
             "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
+    private static final String PAGE_NUMBER = "0*([1-9][0-9]{0,9})";
+    private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
+    private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
+    private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + ORGANISATION
                     + "(?:reviews(?:/awaiting-grant)?|environments(?:/" + IDENTIFIER + "(?:/(?:unpublish|edit-label))?)?))"
-                    + "(?:[?]page=0*([1-9][0-9]{0,9}))?");
+                    + "(?:[?]page=" + PAGE_NUMBER + ")?");
     private final SottoRegistration registration;
 
     LoginBoundary(SottoRegistration registration) {
@@ -33,7 +38,10 @@ final class LoginBoundary extends OncePerRequestFilter {
     static boolean allowed(String path) {
         if (path == null) return false;
         if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()) return true;
-        var page = PATH_WITH_OPTIONAL_PAGE.matcher(path);
+        return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(AWAITING_GRANT_RETURN.matcher(path));
+    }
+
+    private static boolean validPage(Matcher page) {
         return page.matches() && (page.group(1) == null || Long.parseLong(page.group(1)) <= Integer.MAX_VALUE);
     }
 
@@ -44,13 +52,15 @@ final class LoginBoundary extends OncePerRequestFilter {
             return;
         }
         if (PATH_WITH_OPTIONAL_PAGE.matcher(target).matches()) {
-            String[] pages = request.getParameterValues("page");
+            String parameter = REQUEST_HISTORY.matcher(target).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null
+                    ? AWAITING_GRANT_PAGE : "page";
+            String[] pages = request.getParameterValues(parameter);
             if (pages != null) {
-                if (pages.length != 1 || !allowed(target + "?page=" + pages[0])) {
+                if (pages.length != 1 || !allowed(target + "?" + parameter + "=" + pages[0])) {
                     response.sendError(400);
                     return;
                 }
-                target += "?page=" + pages[0];
+                target += "?" + parameter + "=" + pages[0];
             }
         }
         response.sendRedirect("/oauth2/authorization/sotto?returnTo=" + URLEncoder.encode(target, StandardCharsets.UTF_8));
