@@ -6,6 +6,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -241,6 +243,7 @@ class EnvironmentCatalogueIT {
             URI firstPage = SETUP.resolve(catalogue.getPath() + "/" + first);
             URI secondPage = SETUP.resolve(catalogue.getPath() + "/" + second);
             URI pending, approved, declined, leftPending, leftApproved;
+            String declineNote = "Please use the other staging environment.";
             try (var app = start(pg, keys); var ownerWeb = browser(); var memberWeb = browser(); var departingWeb = browser()) {
                 var service = app.getBean(OrganisationConnections.class);
                 service.resume(service.stage(handoff(api, owner, org, "enable")));
@@ -251,7 +254,13 @@ class EnvironmentCatalogueIT {
                 String memberToken = csrf(signInAt(memberWeb, member, firstPage).body());
                 String departingToken = csrf(signInAt(departingWeb, departing, firstPage).body());
                 declined = requestAccess(memberWeb, firstPage, memberToken);
-                assertThat(action(ownerWeb, declined, ownerToken, "decline").statusCode()).isEqualTo(303);
+                var review = request(ownerWeb, declined, null);
+                var declineForm = Pattern.compile("<form[^>]*>.*?</form>", Pattern.DOTALL).matcher(review.body()).results()
+                        .map(MatchResult::group).filter(form -> form.contains("name=\"declineNote\""))
+                        .findFirst().orElseThrow(() -> new AssertionError("Missing decline form"));
+                var recorded = postForm(ownerWeb, declined.resolve(declined.getPath() + "/actions"),
+                        "action=decline&declineNote=" + encode(declineNote) + "&_csrf=" + encode(csrf(declineForm)));
+                assertThat(recorded.statusCode()).isEqualTo(303);
                 pending = requestAccess(memberWeb, firstPage, memberToken);
                 approved = requestAccess(memberWeb, secondPage, memberToken);
                 leftPending = requestAccess(departingWeb, firstPage, departingToken);
@@ -287,7 +296,8 @@ class EnvironmentCatalogueIT {
                     assertThat(direct.body()).contains("<dd>Access already granted</dd>", "Confirmed by Sotto", "Open in Sotto")
                             .doesNotContain("<strong>Approved</strong>");
                     assertThat(request(memberWeb, approved, null).body()).contains("<dd>Fulfilled</dd>", "<strong>Approved</strong>");
-                    assertThat(request(memberWeb, declined, null).body()).contains("<dd>Declined</dd>").doesNotContain("Confirmed by Sotto");
+                    assertThat(request(memberWeb, declined, null).body()).contains("<dd>Declined</dd>", declineNote)
+                            .doesNotContain("Confirmed by Sotto");
                     assertThat(signInAt(ownerWeb, owner, leftApproved).body())
                             .contains("<dd>Closed</dd>", "<strong>Approved</strong>", "Requester is no longer a member.");
                     assertThat(request(ownerWeb, leftPending, null).body()).contains("<dd>Closed</dd>", "Requester is no longer a member.");

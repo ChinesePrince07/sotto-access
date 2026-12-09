@@ -116,7 +116,7 @@ class AccessRequestsPostgresIT {
         when(connections.eligibility(org, reviewer, attempt)).thenReturn(paid);
         UUID id = requests.submit(actor, org, "env", "private reason").open().id();
         assertThat(requests.detail(reviewer, id).canReview()).isTrue();
-        requests.act(reviewer, id, APPROVE);
+        requests.act(reviewer, id, APPROVE, null);
 
         when(connections.eligibility(org, actor, attempt)).thenReturn(export);
         when(connections.eligibility(org, reviewer, attempt)).thenReturn(export);
@@ -125,20 +125,20 @@ class AccessRequestsPostgresIT {
                 .isInstanceOf(AccessRequests.EligibilityDenied.class);
         assertThat(requests.detail(actor, id).canWithdraw()).isTrue();
         assertThat(requests.queue(reviewer, org, 1).reviewAllowed()).isFalse();
-        assertThatThrownBy(() -> requests.act(reviewer, id, DECLINE))
+        assertThatThrownBy(() -> requests.act(reviewer, id, DECLINE, null))
                 .isInstanceOf(AccessRequests.EligibilityDenied.class);
-        requests.act(actor, id, WITHDRAW);
+        requests.act(actor, id, WITHDRAW, null);
         assertThat(requests.detail(actor, id).history()).extracting(AccessRequests.Event::state)
                 .containsExactly("Pending", "Approved", "Withdrawn");
 
         when(connections.eligibility(org, actor, attempt)).thenReturn(expired);
         assertThatThrownBy(() -> requests.inspect(actor, org, "env")).isInstanceOf(AccessRequests.EligibilityDenied.class);
         assertThatThrownBy(() -> requests.detail(actor, id)).isInstanceOf(AccessRequests.EligibilityDenied.class);
-        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW)).isInstanceOf(AccessRequests.EligibilityDenied.class);
+        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW, null)).isInstanceOf(AccessRequests.EligibilityDenied.class);
         when(connections.eligibility(org, reviewer, attempt)).thenThrow(new OrganisationConnections.MetadataUnavailable());
         assertThatThrownBy(() -> requests.detail(reviewer, id)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
         assertThatThrownBy(() -> requests.queue(reviewer, org, 1)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
-        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE, null)).isInstanceOf(OrganisationConnections.MetadataUnavailable.class);
         assertThat(db.queryForObject("SELECT count(*) FROM request_history WHERE request_id = ?", Integer.class, id)).isEqualTo(3);
     }
 
@@ -236,29 +236,29 @@ class AccessRequestsPostgresIT {
         var scope = authorise(reviewer, ConnectionApi.Role.MEMBER);
         assertThatThrownBy(() -> requests.queue(reviewer, org, 1)).isInstanceOf(AccessDeniedException.class);
         assertThatThrownBy(() -> requests.awaitingGrant(reviewer, org, 1)).isInstanceOf(AccessDeniedException.class);
-        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, APPROVE, null)).isInstanceOf(AccessRequests.Missing.class);
         when(scope.role()).thenReturn(ConnectionApi.Role.ADMIN);
         authorise(actor, ConnectionApi.Role.OWNER);
         assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
         assertThat(requests.queue(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(id);
         assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).isEmpty();
-        assertThatThrownBy(() -> requests.act(actor, id, DECLINE)).isInstanceOf(AccessDeniedException.class);
-        assertThatThrownBy(() -> requests.act(reviewer, id, WITHDRAW)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> requests.act(actor, id, DECLINE, null)).isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> requests.act(reviewer, id, WITHDRAW, null)).isInstanceOf(AccessDeniedException.class);
 
         ready(true, false, false);
         assertThat(requests.detail(actor, id).needsReviewer()).isTrue();
         ready(true, false, true);
-        requests.act(reviewer, id, APPROVE);
-        requests.act(reviewer, id, DECLINE);
+        requests.act(reviewer, id, APPROVE, null);
+        requests.act(reviewer, id, DECLINE, null);
         var approved = requests.detail(actor, id);
         assertThat(approved.request().state()).isEqualTo("Approved");
         assertThat(approved.canWithdraw()).isTrue();
         assertThat(requests.queue(reviewer, org, 1).entries()).isEmpty();
         assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(id);
         assertThat(requests.awaitingGrant(actor, org, 1).entries()).isEmpty();
-        assertThat(requests.act(actor, id, WITHDRAW)).isTrue();
+        assertThat(requests.act(actor, id, WITHDRAW, null)).isTrue();
         assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).isEmpty();
-        assertThat(requests.act(actor, id, WITHDRAW)).isFalse();
+        assertThat(requests.act(actor, id, WITHDRAW, null)).isFalse();
         var withdrawn = requests.detail(reviewer, id);
         assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
         assertThat(withdrawn.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Approved", "Withdrawn");
@@ -283,7 +283,7 @@ class AccessRequestsPostgresIT {
         assertThat(second.hasNext()).isFalse();
         assertThat(second.entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(ids.getLast());
 
-        for (UUID id : ids) requests.act(actor, id, APPROVE);
+        for (UUID id : ids) requests.act(actor, id, APPROVE, null);
         assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
         assertThat(requests.awaitingGrant(actor, org, 1)).isEqualTo(first);
         assertThat(requests.awaitingGrant(actor, org, 2)).isEqualTo(second);
@@ -296,7 +296,7 @@ class AccessRequestsPostgresIT {
         assertThat(requests.detail(actor, id).canWithdraw()).isTrue();
         when(connections.requireMember(org, actor)).thenThrow(new AccessDeniedException("membership removed"));
         assertThatThrownBy(() -> requests.detail(actor, id)).isInstanceOf(AccessRequests.Missing.class);
-        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW)).isInstanceOf(AccessRequests.Missing.class);
+        assertThatThrownBy(() -> requests.act(actor, id, WITHDRAW, null)).isInstanceOf(AccessRequests.Missing.class);
     }
 
     @Test
@@ -304,19 +304,62 @@ class AccessRequestsPostgresIT {
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
         authorise(reviewer, ConnectionApi.Role.ADMIN);
         UUID first = requests.submit(actor, org, "env", null).open().id();
-        var reviews = race(first, () -> requests.act(reviewer, first, APPROVE), () -> requests.act(reviewer, first, DECLINE));
+        var reviews = race(first, () -> requests.act(reviewer, first, APPROVE, null), () -> requests.act(reviewer, first, DECLINE, null));
         assertThat(reviews).containsExactlyInAnyOrder(true, false);
         var decided = requests.detail(actor, first);
         assertThat(decided.request().state()).isIn("Approved", "Declined");
         assertThat(decided.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", decided.request().state());
-        requests.act(actor, first, WITHDRAW);
+        requests.act(actor, first, WITHDRAW, null);
 
         UUID second = requests.submit(actor, org, "env", null).open().id();
-        race(second, () -> requests.act(reviewer, second, APPROVE), () -> requests.act(actor, second, WITHDRAW));
+        race(second, () -> requests.act(reviewer, second, APPROVE, null), () -> requests.act(actor, second, WITHDRAW, null));
         var withdrawn = requests.detail(actor, second);
         assertThat(withdrawn.request().state()).isEqualTo("Withdrawn");
         assertThat(withdrawn.history().stream().map(AccessRequests.Event::state).toList()).isIn(
                 List.of("Pending", "Withdrawn"), List.of("Pending", "Approved", "Withdrawn"));
+    }
+
+    @Test
+    void onlyTheWinningDeclineRecordsItsNote() throws Exception {
+        var firstReviewer = new SottoIdentity(actor.issuer(), "first-reviewer");
+        var secondReviewer = new SottoIdentity(actor.issuer(), "second-reviewer");
+        authorise(firstReviewer, ConnectionApi.Role.ADMIN);
+        authorise(secondReviewer, ConnectionApi.Role.OWNER);
+        UUID id = requests.submit(actor, org, "env", "Test the deployment").open().id();
+        String firstNote = "📌".repeat(498) + "\nA";
+        String secondNote = "📌".repeat(498) + "\nB";
+
+        var results = race(id,
+                () -> requests.act(firstReviewer, id, DECLINE, firstNote.replace("\n", "\r\n")),
+                () -> requests.act(secondReviewer, id, DECLINE, secondNote.replace("\n", "\r\n")));
+
+        assertThat(results).containsExactlyInAnyOrder(true, false);
+        var detail = requests.detail(actor, id);
+        assertThat(detail.request().reason()).isEqualTo("Test the deployment");
+        assertThat(detail.request().state()).isEqualTo("Declined");
+        assertThat(detail.history()).extracting(AccessRequests.Event::state).containsExactly("Pending", "Declined");
+        assertThat(detail.history().getFirst().declineNote()).isNull();
+        var decision = detail.history().getLast();
+        assertThat(decision.actor()).isEqualTo((results.getFirst() ? firstReviewer : secondReviewer).userId());
+        assertThat(decision.declineNote()).isEqualTo(results.getFirst() ? firstNote : secondNote);
+    }
+
+    @Test
+    void anInvalidNoteLeavesTheRequestPendingAndABlankNoteCanBeOmitted() {
+        var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
+        authorise(reviewer, ConnectionApi.Role.ADMIN);
+        UUID id = requests.submit(actor, org, "env", null).open().id();
+
+        for (String invalid : List.of("x".repeat(501), "line\u0000break")) {
+            assertThatThrownBy(() -> requests.act(reviewer, id, DECLINE, invalid))
+                    .isInstanceOf(AccessRequests.InvalidDeclineNote.class);
+        }
+        var pending = requests.detail(actor, id);
+        assertThat(pending.request().state()).isEqualTo("Pending");
+        assertThat(pending.history()).extracting(AccessRequests.Event::state).containsExactly("Pending");
+
+        assertThat(requests.act(reviewer, id, DECLINE, " \r\n\t ")).isTrue();
+        assertThat(requests.detail(actor, id).history().getLast().declineNote()).isNull();
     }
 
     private List<Boolean> race(UUID id, Callable<Boolean> first, Callable<Boolean> second) throws Exception {
@@ -358,7 +401,7 @@ class AccessRequestsPostgresIT {
         when(connections.readiness(org, newcomer, "env")).thenReturn(eligible);
         UUID pending = requests.submit(actor, org, "env", "handover").open().id();
         UUID approved = requests.submit(teammate, org, "env", "release").open().id();
-        assertThat(requests.act(manager, approved, APPROVE)).isTrue();
+        assertThat(requests.act(manager, approved, APPROVE, null)).isTrue();
         var pendingBefore = requests.detail(manager, pending);
         var approvedBefore = requests.detail(manager, approved);
         var preview = publication.preview(manager, org, "env");
@@ -390,9 +433,9 @@ class AccessRequestsPostgresIT {
         var manager = new SottoIdentity(actor.issuer(), "manager");
         var role = publicationManager(manager, ConnectionApi.Role.ADMIN);
         UUID declined = requests.submit(actor, org, "env", null).open().id();
-        requests.act(manager, declined, DECLINE);
+        requests.act(manager, declined, DECLINE, null);
         UUID approved = requests.submit(actor, org, "env", "release").open().id();
-        requests.act(manager, approved, APPROVE);
+        requests.act(manager, approved, APPROVE, null);
         var other = new SottoIdentity(actor.issuer(), "teammate");
         when(connections.readiness(org, other, "env")).thenReturn(new OrganisationConnections.ReadinessCheck(attempt,
                 Optional.of(new ConnectionApi.Readiness(true, false, true))));
@@ -413,7 +456,7 @@ class AccessRequestsPostgresIT {
         UUID otherEnv = requests.submit(actor, org, "other", null).open().id();
         when(connections.requireMember(otherOrg, manager))
                 .thenReturn(new OrganisationConnections.Member(actor.issuer(), otherOrg, attempt, role));
-        assertThat(requests.act(manager, otherTeam, APPROVE)).isTrue();
+        assertThat(requests.act(manager, otherTeam, APPROVE, null)).isTrue();
 
         assertThat(requests.awaitingGrant(manager, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
                 .containsExactly(approved);
@@ -537,7 +580,7 @@ class AccessRequestsPostgresIT {
         var granted = new GrantCheck(attempt, GRANTED);
         UUID approved = requests.submit(actor, org, "env", null).open().id();
         when(connections.checkGrant(org, "env", "alice")).thenAnswer(call -> {
-            requests.act(reviewer, approved, APPROVE);
+            requests.act(reviewer, approved, APPROVE, null);
             assertThat(requests.awaitingGrant(reviewer, org, 1).entries()).extracting(AccessRequests.QueueEntry::id)
                     .containsExactly(approved);
             return granted;
@@ -552,7 +595,7 @@ class AccessRequestsPostgresIT {
 
         UUID withdrawn = requests.submit(actor, org, "env", null).open().id();
         doAnswer(call -> {
-            requests.act(actor, withdrawn, WITHDRAW);
+            requests.act(actor, withdrawn, WITHDRAW, null);
             return granted;
         }).when(connections).checkGrant(org, "env", "alice");
         worker(now).checkDue();

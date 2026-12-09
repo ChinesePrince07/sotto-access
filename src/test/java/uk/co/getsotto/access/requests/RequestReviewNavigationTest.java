@@ -103,7 +103,7 @@ class RequestReviewNavigationTest {
         var queueLink = "href=\"" + queuePath + "\">Review queue</a>";
         when(requests.detail(reviewer, id)).thenReturn(
                 detail("Payments", "Pending", false), detail("Payments", state, false));
-        when(requests.act(reviewer, id, decision)).thenReturn(true);
+        when(requests.act(reviewer, id, decision, null)).thenReturn(true);
         when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
         var pending = page(requestPath);
@@ -116,10 +116,10 @@ class RequestReviewNavigationTest {
                 .andExpect(status().isSeeOther())
                 .andExpect(header().string("Location", requestPath))
                 .andReturn().getResponse();
-        verify(requests).act(reviewer, id, decision);
+        verify(requests).act(reviewer, id, decision, null);
 
         var decided = page(redirect.getHeader("Location"));
-        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", STALE_REVIEW_NOTICE);
+        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", "Decline note", STALE_REVIEW_NOTICE);
         assertThat(link(decided, REVIEW_NEXT_LABEL)).isEqualTo(NEXT_REVIEW);
         if (decision == AccessRequests.Action.APPROVE) {
             assertThat(decided).contains("href=\"" + ENVIRONMENT + "\">Open environment in Sotto</a>");
@@ -183,6 +183,61 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void theDeclineFormOffersAnOptionalNoteAndNamesItsAudience() throws Exception {
+        var reviewer = signIn("reviewer");
+        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Pending", false));
+
+        var html = page(history + "?page=2");
+        var forms = Pattern.compile("<form[^>]*action=\"" + Pattern.quote(history + "/actions?page=2") + "\"[^>]*>(.*?)</form>",
+                Pattern.DOTALL).matcher(html);
+        assertThat(forms.find()).as("approval form").isTrue();
+        assertThat(forms.group(1)).contains("Approve request").doesNotContain("declineNote");
+        assertThat(forms.find()).as("decline form").isTrue();
+        assertThat(forms.group(1)).contains("Decline note (optional)", "The requester will see this note",
+                "name=\"declineNote\"", "Decline request");
+    }
+
+    @Test
+    void theRequesterSeesTheDeclineNoteAsPlainTextAlongsideTheDecision() throws Exception {
+        var reviewer = signIn("reviewer");
+        var note = "Please use <staging> for this test.";
+        when(requests.act(reviewer, id, AccessRequests.Action.DECLINE, note)).thenReturn(true);
+
+        mvc.perform(post(history + "/actions").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "decline").param("declineNote", note))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", history));
+        verify(requests).act(reviewer, id, AccessRequests.Action.DECLINE, note);
+
+        var requester = signIn("requester");
+        var events = List.of(new AccessRequests.Event("Pending", "requester", Instant.EPOCH, null, null),
+                new AccessRequests.Event("Declined", "reviewer", Instant.EPOCH.plusSeconds(1), null, note));
+        when(requests.detail(requester, id)).thenReturn(new AccessRequests.Detail(
+                new AccessRequests.Request("Payments", "requester", "Test the deployment", "Declined"), events, true, false,
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env"));
+
+        assertThat(page(history)).containsSubsequence("<dt>Reason for requesting access</dt>",
+                "<dd class=\"reason\">Test the deployment</dd>", "<strong>Declined</strong>", "<span>reviewer</span>",
+                "<p>Decline note</p>", "Please use &lt;staging&gt; for this test.")
+                .doesNotContain(note, "name=\"declineNote\"");
+    }
+
+    @Test
+    void anInvalidDeclineNoteKeepsTheDraftAndTheReviewQueuePage() throws Exception {
+        var reviewer = signIn("reviewer");
+        String note = "x".repeat(501);
+        when(requests.act(reviewer, id, AccessRequests.Action.DECLINE, note)).thenThrow(new AccessRequests.InvalidDeclineNote());
+        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Pending", false));
+
+        var html = mvc.perform(post(history + "/actions?page=2").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("action", "decline").param("declineNote", note))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<dd>Pending</dd>", "href=\"" + QUEUE + "?page=2\">Review queue</a>",
+                "<p id=\"decline-note-error\" role=\"alert\">Use up to 500 characters of plain text for the decline note.</p>",
+                "aria-describedby=\"decline-note-error decline-note-help\"", "aria-invalid=\"true\"", note + "</textarea>");
+    }
+
+    @Test
     void anApprovalFromAnOldTabExplainsTheRecordedDeclineOnce() throws Exception {
         var reviewer = signIn("reviewer");
         var session = new MockHttpSession();
@@ -191,8 +246,8 @@ class RequestReviewNavigationTest {
         var pending = detail("Payments", "Pending", false);
         var declined = detail("Payments", "Declined", false);
         when(requests.detail(reviewer, id)).thenReturn(pending, pending, declined);
-        when(requests.act(reviewer, id, AccessRequests.Action.DECLINE)).thenReturn(true);
-        when(requests.act(reviewer, id, AccessRequests.Action.APPROVE)).thenReturn(false);
+        when(requests.act(reviewer, id, AccessRequests.Action.DECLINE, null)).thenReturn(true);
+        when(requests.act(reviewer, id, AccessRequests.Action.APPROVE, null)).thenReturn(false);
 
         for (int tab = 0; tab < 2; tab++) {
             var html = mvc.perform(get(requestPath).session(session)).andExpect(status().isOk())
@@ -222,7 +277,7 @@ class RequestReviewNavigationTest {
         var requester = signIn("requester");
         var session = new MockHttpSession();
         when(requests.detail(requester, id)).thenReturn(detail("Payments", "Pending", true), detail("Payments", state, true));
-        when(requests.act(requester, id, AccessRequests.Action.WITHDRAW)).thenReturn(applied);
+        when(requests.act(requester, id, AccessRequests.Action.WITHDRAW, null)).thenReturn(applied);
 
         var pending = mvc.perform(get(history).session(session)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
@@ -293,7 +348,7 @@ class RequestReviewNavigationTest {
     void anUnavailableActionLinksBackToTheRequest(String action, AccessRequests.Action decision, String user,
             String pageQuery, boolean databaseOutage) throws Exception {
         var actor = signIn(user);
-        doThrow(outage(databaseOutage)).when(requests).act(actor, id, decision);
+        doThrow(outage(databaseOutage)).when(requests).act(actor, id, decision, null);
 
         var html = mvc.perform(post(history + "/actions" + pageQuery).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("action", action))
@@ -609,7 +664,7 @@ class RequestReviewNavigationTest {
         when(requests.submit(member, ORG, "env", "handover")).thenReturn(pending);
         when(requests.detail(member, id)).thenReturn(
                 detail("Payments", "Pending", true), detail("Payments", "Withdrawn", true));
-        when(requests.act(member, id, AccessRequests.Action.WITHDRAW)).thenReturn(true);
+        when(requests.act(member, id, AccessRequests.Action.WITHDRAW, null)).thenReturn(true);
 
         assertThat(page(environment + query)).contains("action=\"" + environment + "/requests" + query + "\"");
         mvc.perform(post(environment + "/requests" + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -807,8 +862,8 @@ class RequestReviewNavigationTest {
         var requester = signIn("requester");
         var submitted = Instant.parse("2026-12-09T00:15:00.123456Z");
         var approved = Instant.parse("2026-12-09T00:45:00Z");
-        var events = List.of(new AccessRequests.Event("Pending", "requester", submitted, null),
-                new AccessRequests.Event("Approved", "reviewer", approved, null));
+        var events = List.of(new AccessRequests.Event("Pending", "requester", submitted, null, null),
+                new AccessRequests.Event("Approved", "reviewer", approved, null, null));
         when(requests.detail(requester, id)).thenReturn(new AccessRequests.Detail(
                 new AccessRequests.Request("Payments", "requester", null, "Approved"), events, true, false,
                 ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env"));
@@ -852,7 +907,7 @@ class RequestReviewNavigationTest {
 
     private static AccessRequests.Detail detail(String label, String state, boolean mine) {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
-                List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null)), mine, false,
+                List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null, null)), mine, false,
                 ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env");
     }
 

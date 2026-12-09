@@ -20,16 +20,26 @@
             th:text="${#temporals.format(detail.history[0].at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time></dd>
         <dt>Requested by</dt><dd th:text="${detail.request.requester}"></dd>
         <th:block th:if="${detail.request.reason != null}">
-            <dt>Reason</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
+            <dt>Reason for requesting access</dt><dd class="reason" th:text="${detail.request.reason}"></dd>
         </th:block>
     </dl>
     <p th:if="${detail.needsReviewer}">Your request is still pending. Another admin or owner is needed to review it.
         <a th:href="${detail.membersUrl}">Manage members in Sotto</a></p>
-    <form th:if="${detail.canReview()}" method="post"
-          th:action="${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
-        <button type="submit" name="action" value="approve">Approve request</button>
-        <button type="submit" name="action" value="decline">Decline request</button>
-    </form>
+    <th:block th:if="${detail.canReview()}"
+              th:with="actionPath=${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
+        <form method="post" th:action="${actionPath}">
+            <button type="submit" name="action" value="approve">Approve request</button>
+        </form>
+        <form method="post" th:action="${actionPath}" class="publication decline-request">
+            <label for="decline-note">Decline note (optional)</label>
+            <small id="decline-note-help">The requester will see this note in their request history. Use up to 500 characters.</small>
+            <p id="decline-note-error" th:if="${declineNoteError}" role="alert" th:text="${declineNoteError}"></p>
+            <textarea id="decline-note" name="declineNote" rows="3"
+                      th:aria-describedby="${declineNoteError != null ? 'decline-note-error decline-note-help' : 'decline-note-help'}"
+                      th:aria-invalid="${declineNoteError != null ? 'true' : null}" th:text="${declineNote}"></textarea>
+            <button type="submit" name="action" value="decline">Decline request</button>
+        </form>
+    </th:block>
     <p th:if="${!detail.mine}">
         <a th:if="${awaitingGrantPage != null}" th:href="${awaitingGrantPage > 1}
                     ? @{/orgs/{org}/reviews/awaiting-grant(org=${detail.org},page=${awaitingGrantPage})}
@@ -68,6 +78,10 @@
             <strong th:text="${event.state}"></strong> · <span th:text="${event.actor ?: 'Confirmed by Sotto'}"></span> ·
             <time th:datetime="${event.at}" th:text="${#temporals.format(event.at, 'd MMM uuuu, HH:mm z', 'UTC')}"></time>
             <p th:if="${event.closureReason != null}" th:text="${event.closureReason}"></p>
+            <div th:if="${event.declineNote != null}">
+                <p>Decline note</p>
+                <p class="reason" th:text="${event.declineNote}"></p>
+            </div>
         </li>
     </ol>
     <p>You and current admins and owners of this organisation can open the

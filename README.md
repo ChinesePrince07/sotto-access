@@ -155,6 +155,9 @@ environments** or follow a private request link. The queue lists other membersâ€
 pending requests, oldest first. Choose **Approve request** or **Decline
 request**. Reviewers can decide without holding the environment key.
 
+When declining, you can leave a note of up to 500 characters. The note appears
+with the decision in the private request history.
+
 Approval records the decision. An admin or owner who holds the environment key
 can then choose **Open environment in Sotto** and share it with the requester.
 Use **Awaiting grant** in **Review queue** to find approved requests and open

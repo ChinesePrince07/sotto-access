@@ -53,6 +53,10 @@ p {
     resize: vertical;
 }
 
+.decline-request {
+    margin-block: 0.75rem;
+}
+
 .reason, .environment-id {
     overflow-wrap: anywhere;
 }
