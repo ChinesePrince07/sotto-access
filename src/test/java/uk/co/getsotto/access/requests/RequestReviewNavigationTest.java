@@ -34,7 +34,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -757,6 +759,50 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void withdrawnHistoryReopensTheRenamedEnvironmentWithoutSubmittingARequest() throws Exception {
+        var requester = signIn("requester");
+        var environmentPath = "/orgs/" + ORG + "/environments/env";
+        var oldHistoryPath = history + "?page=2";
+        var newId = UUID.randomUUID();
+        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", "Withdrawn", true));
+        when(requests.inspect(requester, ORG, "env")).thenReturn(
+                new AccessRequests.Page("Ledger sandbox", null, false, true, ENVIRONMENT, MEMBERS, null, true));
+
+        var originalHistory = page(oldHistoryPath);
+        assertThat(originalHistory).contains("<h1>Payments demo</h1>", "<dd>Withdrawn</dd>");
+        var reopened = link(originalHistory, "Open published environment");
+        assertThat(reopened).isEqualTo(environmentPath + "?page=2");
+        assertThat(page(reopened)).contains("<h1>Ledger sandbox</h1>", "Request access for myself",
+                "action=\"" + environmentPath + "/requests?page=2\"");
+        assertThat(page(oldHistoryPath)).isEqualTo(originalHistory);
+        verify(requests, times(2)).detail(requester, id);
+        verify(requests).inspect(requester, ORG, "env");
+        verifyNoMoreInteractions(requests);
+
+        when(requests.submit(requester, ORG, "env", "new handover")).thenReturn(new AccessRequests.Page(
+                "Ledger sandbox", new AccessRequests.Open(newId, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true));
+        mvc.perform(post(environmentPath + "/requests?page=2").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("reason", "new handover"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", "/requests/" + newId + "?page=2"));
+    }
+
+    @Test
+    void reopeningFromWithdrawnHistoryShowsTheExistingRequestOrUnavailablePage() throws Exception {
+        var requester = signIn("requester");
+        var newer = UUID.randomUUID();
+        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", "Withdrawn", true));
+        when(requests.inspect(requester, ORG, "env")).thenReturn(new AccessRequests.Page(
+                "Ledger sandbox", new AccessRequests.Open(newer, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true))
+                .thenThrow(new AccessRequests.Missing());
+
+        var reopened = link(page(history), "Open published environment");
+        assertThat(link(page(reopened), "View your request")).isEqualTo("/requests/" + newer);
+        var unavailable = mvc.perform(get(reopened)).andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(unavailable).contains("This page is unavailable.");
+    }
+
+    @Test
     void requestHistoryRendersUtcAndHidesTheLocalTimeControlUntilJavaScriptRuns() throws Exception {
         var requester = signIn("requester");
         var submitted = Instant.parse("2026-12-09T00:15:00.123456Z");
@@ -765,7 +811,7 @@ class RequestReviewNavigationTest {
                 new AccessRequests.Event("Approved", "reviewer", approved, null));
         when(requests.detail(requester, id)).thenReturn(new AccessRequests.Detail(
                 new AccessRequests.Request("Payments", "requester", null, "Approved"), events, true, false,
-                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG));
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env"));
 
         assertThat(page(history)).contains("datetime=\"" + submitted + "\"", "9 Dec 2026, 00:15 UTC",
                 "datetime=\"" + approved + "\"", "9 Dec 2026, 00:45 UTC",
@@ -807,7 +853,7 @@ class RequestReviewNavigationTest {
     private static AccessRequests.Detail detail(String label, String state, boolean mine) {
         return new AccessRequests.Detail(new AccessRequests.Request(label, "requester", null, state),
                 List.of(new AccessRequests.Event(state, "requester", Instant.EPOCH, null)), mine, false,
-                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG);
+                ENVIRONMENT, MEMBERS, new Eligibility(true, true, true, true), ORG, "env");
     }
 
     private String page(String path) throws Exception {
