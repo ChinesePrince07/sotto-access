@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Edit environment label · Sotto Access</title>
+    <link rel="stylesheet" href="/css/access.css">
+</head>
+<body>
+<main>
+    <h1>Edit environment label</h1>
+    <p>Requests already submitted keep the label they were submitted with.</p>
+    <p id="label-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
+    <form method="post" th:action="@{/orgs/{org}/environments/{env}/edit-label(org=${org},env=${environment},page=${page})}"
+          class="publication">
+        <input type="hidden" name="version" th:value="${version}">
+        <label>Member-visible label
+            <input name="label" required th:value="${label}"
+                   th:aria-invalid="${invalidLabel == true ? 'true' : null}"
+                   th:aria-describedby="${invalidLabel == true ? 'label-error label-help' : 'label-help'}">
+        </label>
+        <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
+        <button type="submit">Save label</button>
+        <a th:href="@{/orgs/{org}/environments(org=${org},page=${page})}">Cancel</a>
+    </form>
+</main>
+</body>
+</html>

@@ -19,13 +19,19 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import uk.co.getsotto.access.environments.CatalogueViewFixture;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections;
 import uk.co.getsotto.access.organisations.OrganisationConnections.GrantCheck;
@@ -34,6 +40,9 @@ import uk.co.getsotto.access.sotto.SottoClient.Failure;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static uk.co.getsotto.access.requests.AccessRequests.Action.*;
 import static uk.co.getsotto.access.sotto.ConnectionApi.GrantStatus.*;
 
@@ -325,6 +334,45 @@ class AccessRequestsPostgresIT {
                 return List.of(left.get(10, TimeUnit.SECONDS), right.get(10, TimeUnit.SECONDS));
             }
         }
+    }
+
+    @Test
+    void editingAnEnvironmentLabelOnlyChangesTheLabelForFutureRequests() throws Exception {
+        var manager = new SottoIdentity(actor.issuer(), "manager");
+        publicationManager(manager, ConnectionApi.Role.ADMIN);
+        var teammate = new SottoIdentity(actor.issuer(), "teammate");
+        var newcomer = new SottoIdentity(actor.issuer(), "newcomer");
+        var eligible = new OrganisationConnections.ReadinessCheck(attempt,
+                Optional.of(new ConnectionApi.Readiness(true, false, true)));
+        when(connections.readiness(org, teammate, "env")).thenReturn(eligible);
+        when(connections.readiness(org, newcomer, "env")).thenReturn(eligible);
+        UUID pending = requests.submit(actor, org, "env", "handover").open().id();
+        UUID approved = requests.submit(teammate, org, "env", "release").open().id();
+        assertThat(requests.act(manager, approved, APPROVE)).isTrue();
+        var pendingBefore = requests.detail(manager, pending);
+        var approvedBefore = requests.detail(manager, approved);
+        var preview = publication.preview(manager, org, "env");
+        var environmentPath = "/orgs/" + org + "/environments/env";
+        var mvc = MockMvcBuilders.standaloneSetup(CatalogueViewFixture.controller(connections, db, tx))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
+
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(manager, null, List.of()));
+        try {
+            mvc.perform(post(environmentPath + "/edit-label").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                            .param("version", Long.toString(preview.version())).param("label", "Payments staging"))
+                    .andExpect(status().isSeeOther()).andExpect(header().string("Location", environmentPath));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+
+        assertThat(requests.inspect(actor, org, "env").label()).isEqualTo("Payments staging");
+        assertThatThrownBy(() -> publication.confirm(manager, org, "env", preview.version()))
+                .isInstanceOf(AccessRequests.Missing.class);
+        assertThat(requests.detail(manager, pending)).isEqualTo(pendingBefore);
+        assertThat(requests.detail(manager, approved)).isEqualTo(approvedBefore);
+        UUID newRequest = requests.submit(newcomer, org, "env", "new request").open().id();
+        assertThat(requests.detail(manager, newRequest).request().label()).isEqualTo("Payments staging");
     }
 
     @Test

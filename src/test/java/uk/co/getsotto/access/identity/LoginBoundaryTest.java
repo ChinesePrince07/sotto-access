@@ -17,10 +17,11 @@ class LoginBoundaryTest {
     private static final String CATALOGUE = "/orgs/team/environments";
     private static final String ENVIRONMENT = CATALOGUE + "/staging";
     private static final String UNPUBLICATION = ENVIRONMENT + "/unpublish";
+    private static final String EDIT_LABEL = ENVIRONMENT + "/edit-label";
     private static final String REQUEST = "/requests/12345678-1234-1234-1234-123456789abc";
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void carriesOnlyThePageIntoSignIn(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("page", "2");
@@ -40,7 +41,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, NEXT_REVIEW, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, NEXT_REVIEW, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void keepsTheDefaultDestinationWhenNoPageWasRequested(String path) throws Exception {
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
@@ -50,7 +51,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void refusesAnInvalidOrAmbiguousPageBeforeStartingSignIn(String path) throws Exception {
         for (String[] pages : List.of(new String[]{"0"}, new String[]{"2147483648"}, new String[]{"two"}, new String[]{"1", "2"})) {
             var request = new MockHttpServletRequest("GET", path);

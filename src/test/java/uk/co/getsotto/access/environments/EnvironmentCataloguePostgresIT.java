@@ -82,6 +82,49 @@ class EnvironmentCataloguePostgresIT {
     }
 
     @Test
+    void labelEditsRequireTheCurrentPublicationAndCurrentPermissions() throws Exception {
+        try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
+            var alice = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");
+            var fixture = catalogueFixture(pg, alice);
+            var catalogue = fixture.catalogue();
+            var scope = authorised(fixture.db(), fixture.connections(), alice, "team");
+            when(scope.ownsEnvironment("env")).thenReturn(true);
+            catalogue.publish(alice, "team", "env", "Billing stagin");
+            var original = catalogue.labelForEdit(alice, "team", "env");
+
+            catalogue.editLabel(alice, "team", "env", original.version(), " Billing staging ");
+            var edited = catalogue.labelForEdit(alice, "team", "env");
+            assertThat(edited.version()).isGreaterThan(original.version());
+            assertThat(catalogue.list(alice, "team", 1).entries())
+                    .containsExactly(new EnvironmentCatalogue.Environment("env", "Billing staging"));
+            assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", original.version(), "Stale edit"))
+                    .isInstanceOfSatisfying(EnvironmentCatalogue.StaleEdit.class, stale -> assertThat(stale.current).isEqualTo(edited));
+            assertThatThrownBy(() -> catalogue.publish(alice, "team", "env", "Different label"))
+                    .isInstanceOfSatisfying(EnvironmentCatalogue.AlreadyPublished.class,
+                            conflict -> assertThat(conflict.currentLabel).isEqualTo("Billing staging"));
+
+            when(scope.role()).thenReturn(ConnectionApi.Role.MEMBER);
+            assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", edited.version(), "Role lost"))
+                    .isInstanceOf(AccessDeniedException.class);
+            when(scope.role()).thenReturn(ConnectionApi.Role.OWNER);
+            when(scope.ownsEnvironment("env")).thenReturn(false);
+            assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", edited.version(), "Ownership lost"))
+                    .isInstanceOf(EnvironmentCatalogue.Missing.class);
+            when(scope.ownsEnvironment("env")).thenReturn(true);
+            assertThat(catalogue.labelForEdit(alice, "team", "env")).isEqualTo(edited);
+
+            fixture.db().update("UPDATE environment_publications SET published = false WHERE issuer = ? AND org_id = 'team' AND env_id = 'env'",
+                    alice.issuer());
+            assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", edited.version(), "While unpublished"))
+                    .isInstanceOf(EnvironmentCatalogue.Missing.class);
+            catalogue.publish(alice, "team", "env", "Republished");
+            assertThatThrownBy(() -> catalogue.editLabel(alice, "team", "env", edited.version(), "Before republishing"))
+                    .isInstanceOf(EnvironmentCatalogue.StaleEdit.class);
+            assertThat(catalogue.labelForEdit(alice, "team", "env").label()).isEqualTo("Republished");
+        }
+    }
+
+    @Test
     void ordersLabelsAcrossPagesAndUsesTheIdToBreakTies() throws Exception {
         try (var pg = new PostgreSQLContainer(POSTGRES_IMAGE)) {
             var alice = new SottoIdentity("https://sotto.test/integrations/access/oidc", "alice");

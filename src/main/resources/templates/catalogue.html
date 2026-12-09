@@ -23,6 +23,9 @@
                        : @{/orgs/{org}/environments/{id}(org=${org},id=${entry.id})}"
                th:text="${entry.label}"></a>
             <a th:if="${catalogue.canPublish}"
+               th:href="@{/orgs/{org}/environments/{id}/edit-label(org=${org},id=${entry.id},page=${page})}"
+               th:aria-label="|Edit label for ${entry.label}|">Edit label</a>
+            <a th:if="${catalogue.canPublish}"
                th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id},page=${page})}"
                th:aria-label="|Unpublish ${entry.label}|">Unpublish</a>
         </li>

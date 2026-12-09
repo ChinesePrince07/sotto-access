@@ -256,6 +256,53 @@ class CatalogueViewTest {
     }
 
     @Test
+    void editLabelOpensAFormWithTheCurrentLabelVersionAndCataloguePage() throws Exception {
+        var entry = new EnvironmentCatalogue.Environment("staging", "Payments & <staging>");
+        doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.PublishedLabel(entry.label(), 7))
+                .when(catalogue).labelForEdit(owner, ORG, "staging");
+
+        var path = CATALOGUE + "/staging/edit-label?page=2";
+        var listing = mvc.perform(get(CATALOGUE + "?page=2")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(listing).contains("href=\"" + path + "\"", ">Edit label</a>");
+
+        var form = mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(form).contains("<h1>Edit environment label</h1>", "action=\"" + path + "\"",
+                "href=\"" + CATALOGUE + "?page=2\">Cancel</a>");
+        assertThat(input(form, "label")).contains("value=\"Payments &amp; &lt;staging&gt;\"");
+        assertThat(input(form, "version")).contains("type=\"hidden\"", "value=\"7\"");
+    }
+
+    @Test
+    void invalidEditKeepsTheDraftAndVersionAndMarksTheLabelField() throws Exception {
+        when(membership.ownsEnvironment("staging")).thenReturn(true);
+        var draft = "x".repeat(121);
+        var html = mvc.perform(post(CATALOGUE + "/staging/edit-label?page=2")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7").param("label", draft))
+                .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("<p id=\"label-error\" role=\"alert\">", "Enter a display label of 1 to 120 characters");
+        assertThat(input(html, "label")).contains("value=\"" + draft + "\"", "aria-invalid=\"true\"",
+                "aria-describedby=\"label-error label-help\"");
+        assertThat(input(html, "version")).contains("value=\"7\"");
+    }
+
+    @Test
+    void staleEditShowsTheCurrentLabelAlongsideItsVersion() throws Exception {
+        doThrow(new EnvironmentCatalogue.StaleEdit(new EnvironmentCatalogue.PublishedLabel("Corrected label", 8)))
+                .when(catalogue).editLabel(owner, ORG, "staging", 7, "Conflicting draft");
+
+        var html = mvc.perform(post(CATALOGUE + "/staging/edit-label?page=2")
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7").param("label", "Conflicting draft"))
+                .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
+        assertThat(html).contains("The publication changed while you were editing.").doesNotContain("Conflicting draft");
+        assertThat(input(html, "label")).contains("value=\"Corrected label\"").doesNotContain("aria-invalid");
+        assertThat(input(html, "version")).contains("value=\"8\"");
+    }
+
+    @Test
     void initialFormOffersBothEnvironmentFormatsAndDescribesTheLabelHelp() throws Exception {
         var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
