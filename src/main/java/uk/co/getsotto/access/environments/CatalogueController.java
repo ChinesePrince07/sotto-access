@@ -31,11 +31,25 @@ class CatalogueController {
 
     @GetMapping
     String catalogue(@PathVariable String org, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(name = "q", defaultValue = "") String query,
             @AuthenticationPrincipal SottoIdentity actor, Model model) throws Failure {
-        model.addAttribute("catalogue", catalogue.list(actor, org, page));
+        String search = query.strip();
+        var result = catalogue.list(actor, org, page, search);
+        model.addAttribute("catalogue", result);
         model.addAttribute("org", org);
         model.addAttribute("page", page);
+        model.addAttribute("search", search);
+        if (page > 1) model.addAttribute("previousPage", cataloguePath(org, page - 1, search));
+        if (result.hasNext()) model.addAttribute("nextPage", cataloguePath(org, page + 1, search));
+        if (page > 2 && result.entries().isEmpty()) model.addAttribute("firstPage", cataloguePath(org, null, search));
         return "catalogue";
+    }
+
+    private static String cataloguePath(String org, Integer page, String search) {
+        var path = UriComponentsBuilder.fromPath(CATALOGUE);
+        if (page != null) path.queryParam("page", page);
+        if (search.isEmpty()) return path.encode().buildAndExpand(org).toUriString();
+        return path.queryParam("q", "{search}").encode().buildAndExpand(org, search).toUriString();
     }
 
     @GetMapping(EDIT_LABEL)
@@ -83,26 +97,24 @@ class CatalogueController {
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")
     String publish(@PathVariable String org, @RequestParam String environment, @RequestParam String label,
-            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor,
-            Model model, HttpServletResponse response) {
+            @RequestParam(defaultValue = "1") int page, @RequestParam(name = "q", defaultValue = "") String query,
+            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) {
         try {
-            return publishAndShowResult(org, environment, label, page, actor, model, response);
+            return publishAndShowResult(org, environment, label, page, query, actor, model, response);
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
-            var destination = UriComponentsBuilder.fromPath(CATALOGUE);
-            if (page > 1) destination.queryParam("page", page);
-            model.addAttribute("returnPath", destination.encode().buildAndExpand(org).toUriString());
+            model.addAttribute("returnPath", cataloguePath(org, page > 1 ? page : null, query.strip()));
             model.addAttribute("returnLabel", "Return to catalogue");
             return unavailableError(response, model, failure);
         }
     }
 
-    private String publishAndShowResult(String org, String environment, String label, int page,
+    private String publishAndShowResult(String org, String environment, String label, int page, String query,
             SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
         String environmentId;
         try {
             environmentId = catalogue.publish(actor, org, environment, label);
         } catch (EnvironmentCatalogue.InvalidInput | EnvironmentCatalogue.Missing | EnvironmentCatalogue.AlreadyPublished problem) {
-            String view = catalogue(org, page, actor, model);
+            String view = catalogue(org, page, query, actor, model);
             String message = switch (problem) {
                 case EnvironmentCatalogue.Missing ignored -> "Sotto could not find that environment in this organisation.";
                 case EnvironmentCatalogue.AlreadyPublished conflict -> conflict.currentLabel == null

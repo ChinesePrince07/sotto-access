@@ -12,9 +12,15 @@
     <h1>Requestable environments</h1>
     <p th:if="${unpublished}" role="status">Environment unpublished. All outstanding requests have been closed.</p>
     <p th:if="${catalogue.reviewer}"><a th:href="@{/orgs/{org}/reviews(org=${org})}">Review queue</a></p>
+    <form method="get" th:action="@{/orgs/{org}/environments(org=${org})}">
+        <label for="catalogue-search">Search by environment label</label>
+        <input id="catalogue-search" type="search" name="q" th:value="${search}">
+        <button type="submit">Search</button>
+        <a th:unless="${search.isEmpty()}" th:href="@{/orgs/{org}/environments(org=${org})}">Clear search</a>
+    </form>
     <p th:if="${catalogue.entries.isEmpty()}">
-        No published environments on this page.
-        <a th:if="${page > 2}" th:href="@{/orgs/{org}/environments(org=${org})}">Go to first page</a>
+        <span th:text="${search.isEmpty() ? 'No published environments on this page.' : 'No environments match your search on this page.'}"></span>
+        <a th:if="${firstPage}" th:href="@{${firstPage}}">Go to first page</a>
     </p>
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
@@ -31,9 +37,9 @@
         </li>
     </ul>
     <nav th:if="${page > 1 or catalogue.hasNext}" aria-label="Catalogue pages">
-        <a th:if="${page > 1}" th:href="@{/orgs/{org}/environments(org=${org},page=${page - 1})}">Previous page</a>
+        <a th:if="${previousPage}" th:href="@{${previousPage}}">Previous page</a>
         <span th:text="|Page ${page}|"></span>
-        <a th:if="${catalogue.hasNext}" th:href="@{/orgs/{org}/environments(org=${org},page=${page + 1})}">Next page</a>
+        <a th:if="${nextPage}" th:href="@{${nextPage}}">Next page</a>
     </nav>
     <section th:if="${catalogue.canPublish}"
              th:with="invalidEnvironment=${invalidInput == 'ENVIRONMENT'},invalidLabel=${invalidInput == 'LABEL'}">
@@ -41,6 +47,7 @@
         <p id="publication-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
         <form method="post" th:action="@{/orgs/{org}/environments(org=${org})}" class="publication">
             <input type="hidden" name="page" th:value="${page}">
+            <input th:unless="${search.isEmpty()}" type="hidden" name="q" th:value="${search}">
             <label>Sotto environment ID or link
                 <input name="environment" required th:value="${enteredEnvironment}"
                        th:aria-invalid="${invalidEnvironment ? 'true' : null}"

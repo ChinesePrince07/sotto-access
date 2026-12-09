@@ -1,5 +1,6 @@
 package uk.co.getsotto.access.environments;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.regex.MatchResult;
@@ -58,7 +59,7 @@ class CatalogueViewTest {
         when(connections.requireMember(ORG, owner))
                 .thenReturn(new OrganisationConnections.Member(owner.issuer(), ORG, null, membership));
         catalogue = spy(new EnvironmentCatalogue(connections, null, mock(TransactionTemplate.class)));
-        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 1);
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 1, "");
         doThrow(new EnvironmentCatalogue.AlreadyPublished(null)).when(catalogue).publish(owner, ORG, "published", "Payments");
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(owner, null, List.of()));
@@ -85,7 +86,7 @@ class CatalogueViewTest {
 
     @Test
     void anUnavailableCatalogueOffersToRetryTheRead() throws Exception {
-        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2);
+        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2, "");
 
         var html = mvc.perform(get(CATALOGUE + "?page=2"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
@@ -100,7 +101,7 @@ class CatalogueViewTest {
         var failure = new CannotGetJdbcConnectionException("fixture database connection failure");
         var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
         doThrow(failure).doReturn(new EnvironmentCatalogue.Page(entries, true, false, true))
-                .when(catalogue).list(owner, ORG, 2);
+                .when(catalogue).list(owner, ORG, 2, "");
         var path = CATALOGUE + "?page=2";
 
         var unavailable = mvc.perform(get(path)).andExpect(status().isServiceUnavailable())
@@ -131,7 +132,7 @@ class CatalogueViewTest {
     @ValueSource(ints = {1, 2})
     void anUnavailablePublicationLinksBackToTheCataloguePage(int page) throws Exception {
         doThrow(new MetadataUnavailable()).when(catalogue).publish(owner, ORG, "staging", "Staging");
-        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, page);
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, page, "");
 
         var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("environment", "staging").param("label", "Staging")
@@ -151,7 +152,7 @@ class CatalogueViewTest {
 
     @Test
     void anUnavailableCatalogueAfterARejectedPublicationLinksBackToTheCataloguePage() throws Exception {
-        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2);
+        doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2, "");
 
         var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("environment", "published").param("label", "Payments").param("page", "2"))
@@ -159,6 +160,63 @@ class CatalogueViewTest {
 
         assertThat(html).contains("href=\"" + CATALOGUE + "?page=2\">Return to catalogue</a>")
                 .doesNotContain("Retry this page");
+    }
+
+    @Test
+    void offersACatalogueSearchThatStartsOnTheFirstPage() throws Exception {
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 2, "");
+
+        var html = mvc.perform(get(CATALOGUE).param("page", "2"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        var form = Pattern.compile("<form method=\"get\" action=\"" + CATALOGUE + "\">(.*?)</form>", Pattern.DOTALL)
+                .matcher(html);
+        assertThat(form.find()).as("catalogue search form").isTrue();
+        assertThat(form.group(1)).contains("Search by environment label", "type=\"search\" name=\"q\"")
+                .doesNotContain("name=\"page\"");
+    }
+
+    @Test
+    void searchKeepsTheTermWhenPagingAndCanBeClearedFromEmptyResults() throws Exception {
+        String search = "STAGING + &";
+        var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Payments staging + &"));
+        doReturn(new EnvironmentCatalogue.Page(entries, false, true, false)).when(catalogue).list(owner, ORG, 1, search);
+        doReturn(new EnvironmentCatalogue.Page(List.of(), false, false, false)).when(catalogue).list(owner, ORG, 2, search);
+        doReturn(new EnvironmentCatalogue.Page(List.of(new EnvironmentCatalogue.Environment("live", "Live")),
+                false, false, false)).when(catalogue).list(owner, ORG, 1, "");
+
+        var first = mvc.perform(get(CATALOGUE).param("q", "  " + search + "  "))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        String encodedSearch = "STAGING%20%2B%20%26";
+        var next = CATALOGUE + "?page=2&amp;q=" + encodedSearch;
+        assertThat(first).contains(">Payments staging + &amp;</a>", "value=\"STAGING + &amp;\"",
+                "href=\"" + next + "\">Next page</a>");
+
+        var empty = mvc.perform(get(URI.create(next.replace("&amp;", "&"))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(empty).contains("No environments match your search on this page.",
+                "href=\"" + CATALOGUE + "?page=1&amp;q=" + encodedSearch + "\">Previous page</a>",
+                "href=\"" + CATALOGUE + "\">Clear search</a>");
+
+        var cleared = mvc.perform(get(CATALOGUE))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+
+        assertThat(cleared).contains(">Live</a>").doesNotContain("Clear search");
+    }
+
+    @Test
+    void rejectedPublicationReturnsToTheFilteredCatalogue() throws Exception {
+        var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Payments staging"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, false, true)).when(catalogue).list(owner, ORG, 2, "staging");
+
+        var html = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "published").param("label", "Payments").param("page", "2").param("q", "staging"))
+                .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains(">Payments staging</a>", "<span>Page 2</span>",
+                "href=\"" + CATALOGUE + "?page=1&amp;q=staging\">Previous page</a>");
     }
 
     @Test
@@ -170,7 +228,7 @@ class CatalogueViewTest {
 
     @Test
     void emptyLaterCataloguePageLinksDirectlyToTheFirstPage() throws Exception {
-        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 6);
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 6, "");
 
         var html = mvc.perform(get(CATALOGUE).param("page", "6"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -182,7 +240,7 @@ class CatalogueViewTest {
 
     @Test
     void emptySecondCataloguePageCanReturnWithPreviousPage() throws Exception {
-        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.Page(List.of(), true, false, true)).when(catalogue).list(owner, ORG, 2, "");
 
         var html = mvc.perform(get(CATALOGUE).param("page", "2"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
@@ -195,7 +253,7 @@ class CatalogueViewTest {
     @ValueSource(booleans = {true, false})
     void showsTheCurrentCataloguePageIncludingOnTheLastPage(boolean hasNext) throws Exception {
         var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
-        doReturn(new EnvironmentCatalogue.Page(entries, true, hasNext, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.Page(entries, true, hasNext, true)).when(catalogue).list(owner, ORG, 2, "");
         var html = mvc.perform(get(CATALOGUE).param("page", "2"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
@@ -213,7 +271,7 @@ class CatalogueViewTest {
     @ValueSource(strings = {"published", "invalid id"})
     void rejectedPublicationKeepsTheRenderedCataloguePage(String environment) throws Exception {
         var entries = List.of(new EnvironmentCatalogue.Environment("staging", "Staging"));
-        doReturn(new EnvironmentCatalogue.Page(entries, true, true, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.Page(entries, true, true, true)).when(catalogue).list(owner, ORG, 2, "");
         var formPage = mvc.perform(get(CATALOGUE).param("page", "2"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(input(formPage, "page")).contains("value=\"2\"");
@@ -231,8 +289,8 @@ class CatalogueViewTest {
     void aPublicationConflictShowsTheCurrentLabelFromAnotherPage() throws Exception {
         var existing = new EnvironmentCatalogue.Environment("published", "Payments & <staging>");
         var other = new EnvironmentCatalogue.Environment("reporting", "Reporting");
-        doReturn(new EnvironmentCatalogue.Page(List.of(existing), true, true, true)).when(catalogue).list(owner, ORG, 1);
-        doReturn(new EnvironmentCatalogue.Page(List.of(other), true, false, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.Page(List.of(existing), true, true, true)).when(catalogue).list(owner, ORG, 1, "");
+        doReturn(new EnvironmentCatalogue.Page(List.of(other), true, false, true)).when(catalogue).list(owner, ORG, 2, "");
         doThrow(new EnvironmentCatalogue.AlreadyPublished(existing.label()))
                 .when(catalogue).publish(owner, ORG, existing.id(), "Payments");
 
@@ -258,7 +316,7 @@ class CatalogueViewTest {
     @Test
     void editLabelOpensAFormWithTheCurrentLabelVersionAndCataloguePage() throws Exception {
         var entry = new EnvironmentCatalogue.Environment("staging", "Payments & <staging>");
-        doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2);
+        doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2, "");
         doReturn(new EnvironmentCatalogue.PublishedLabel(entry.label(), 7))
                 .when(catalogue).labelForEdit(owner, ORG, "staging");
 
