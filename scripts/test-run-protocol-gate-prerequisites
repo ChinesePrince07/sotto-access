@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-runner=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/run-protocol-gate
+runner_path=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/run-protocol-gate
+runner=$runner_path
 scratch_dir=$(mktemp -d)
 trap 'rm -rf -- "$scratch_dir"' EXIT
 stderr="$scratch_dir/stderr"
@@ -71,6 +72,50 @@ expect_error 2 'Use a clean Sotto checkout at' "$scratch_dir/checkout-link" "$ca
         --application "$checkout" "$caddy_fixture"
     expect_error 2 "Use a clean Sotto checkout at $(cat contracts/sotto/cloud/revision)." \
         --cloud "$checkout" "$caddy_fixture"
+)
+
+(
+    access_fixture="$scratch_dir/access"
+    bin="$scratch_dir/bin"
+    mkdir -p "$access_fixture/scripts" "$access_fixture/contracts/sotto" "$checkout/contracts/access" "$bin"
+    cp "$runner_path" "$access_fixture/scripts/"
+    runner="$access_fixture/scripts/run-protocol-gate"
+    printf 'openapi: 3.1.0\n' >"$checkout/contracts/access/v1.openapi.yaml"
+    cp "$checkout/contracts/access/v1.openapi.yaml" "$access_fixture/contracts/sotto/"
+    git -C "$checkout" add contracts
+    git -C "$checkout" -c user.name=Fixture -c user.email=fixture@example.test \
+        -c commit.gpgsign=false -c core.hooksPath=/dev/null commit --quiet -m 'record the fixture contract'
+    git -C "$checkout" rev-parse HEAD >"$access_fixture/contracts/sotto/revision"
+
+    cat >"$caddy_fixture" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ $# == 1 && $1 == list-modules ]] || exit 99
+printf '%s\n' http.handlers.reverse_proxy "$SOTTO_GATE_FIXTURE_MODULE"
+STUB
+    cat >"$bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+tool=${0##*/}
+printf '%s\n' "$tool" >>"$SOTTO_GATE_TOOL_LOG"
+printf 'Reached %s.\n' "$tool" >&2
+exit 90
+STUB
+    cp "$bin/cargo" "$bin/docker"
+    chmod 755 "$caddy_fixture" "$bin/cargo" "$bin/docker"
+    export PATH="$bin:$PATH" CARGO_TARGET_DIR="$scratch_dir/target"
+    export SOTTO_GATE_TOOL_LOG="$scratch_dir/tools"
+
+    export SOTTO_GATE_FIXTURE_MODULE=http.handlers.rate_limit_example
+    expect_error 2 'must provide http.handlers.rate_limit. See docs/protocol-gate.md#run-locally' \
+        --application "$checkout" "$caddy_fixture"
+    if [[ -e "$SOTTO_GATE_TOOL_LOG" ]]; then
+        printf 'The gate invoked Cargo or Docker with an incompatible Caddy binary.\n' >&2
+        exit 1
+    fi
+
+    export SOTTO_GATE_FIXTURE_MODULE=http.handlers.rate_limit
+    expect_error 90 'Reached cargo.' --application "$checkout" "$caddy_fixture"
 )
 
 printf 'Protocol gate prerequisite checks passed.\n'
