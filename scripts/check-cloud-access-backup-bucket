@@ -13,6 +13,7 @@ BUCKET = re.compile(r"gs://([a-z0-9._-]+)")
 ARCHIVE = re.compile(r"access/(\d{8}T\d{6}Z)\.dump")
 LIFECYCLE = Path(__file__).resolve().parents[1] / "deploy/cloud-backup-lifecycle.json"
 INVENTORY_DEADLINE = timedelta(days=29)
+DUE_SOON_AGE = INVENTORY_DEADLINE - timedelta(hours=24)
 
 
 def storage_json(*args):
@@ -67,7 +68,7 @@ def verify_inventory(bucket, now):
     objects = storage_json("objects", "list", f"{bucket}/**", "--exhaustive")
     if not isinstance(objects, list):
         raise ValueError("Cloud Storage did not return an object list")
-    overdue = held = invalid = 0
+    overdue = due_soon = held = invalid = 0
     for obj in objects:
         try:
             oldest, newest = archive_time(obj)
@@ -76,11 +77,15 @@ def verify_inventory(bucket, now):
         except (ValueError, KeyError, TypeError, AttributeError):
             invalid += 1
             continue
-        if now - oldest >= INVENTORY_DEADLINE:
+        age = now - oldest
+        if age >= INVENTORY_DEADLINE:
             overdue += 1
+        elif age >= DUE_SOON_AGE:
+            due_soon += 1
         if obj.get("eventBasedHold") or obj.get("temporaryHold") or obj.get("retention"):
             held += 1
     print(f"Live and noncurrent generations: {len(objects)}")
+    print(f"Generations due for removal within 24 hours: {due_soon}")
     if overdue or held or invalid:
         raise ValueError(f"Backup generations need attention. Overdue: {overdue}. Held or retained: {held}. "
                          f"Unrecognised or incomplete: {invalid}.")
