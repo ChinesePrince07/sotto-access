@@ -12,6 +12,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.UriUtils;
 
 /** Keep navigation local to Access and bind the callback to its registered external URL. */
 final class LoginBoundary extends OncePerRequestFilter {
@@ -22,6 +23,9 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
     private static final String PAGE_NUMBER = "0*([1-9][0-9]{0,9})";
     private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
+    private static final Pattern CATALOGUE_PATH = Pattern.compile(ORGANISATION + "environments");
+    private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
+            CATALOGUE_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);
     private static final Pattern AWAITING_GRANT_RETURN = Pattern.compile(REQUEST_PATH + "[?]" + AWAITING_GRANT_PAGE + "=" + PAGE_NUMBER);
     private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
@@ -38,7 +42,8 @@ final class LoginBoundary extends OncePerRequestFilter {
     static boolean allowed(String path) {
         if (path == null) return false;
         if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()) return true;
-        return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(AWAITING_GRANT_RETURN.matcher(path));
+        return validPage(PATH_WITH_OPTIONAL_PAGE.matcher(path)) || validPage(AWAITING_GRANT_RETURN.matcher(path))
+                || validPage(CATALOGUE_SEARCH_RETURN.matcher(path));
     }
 
     private static boolean validPage(Matcher page) {
@@ -46,13 +51,14 @@ final class LoginBoundary extends OncePerRequestFilter {
     }
 
     static void startSignIn(HttpServletRequest request, HttpServletResponse response) throws IOException {
-        String target = request.getRequestURI();
-        if (!"GET".equals(request.getMethod()) || !allowed(target)) {
+        String path = request.getRequestURI();
+        if (!"GET".equals(request.getMethod()) || !allowed(path)) {
             response.sendError(401);
             return;
         }
-        if (PATH_WITH_OPTIONAL_PAGE.matcher(target).matches()) {
-            String parameter = REQUEST_HISTORY.matcher(target).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null
+        String target = path;
+        if (PATH_WITH_OPTIONAL_PAGE.matcher(path).matches()) {
+            String parameter = REQUEST_HISTORY.matcher(path).matches() && request.getParameterValues(AWAITING_GRANT_PAGE) != null
                     ? AWAITING_GRANT_PAGE : "page";
             String[] pages = request.getParameterValues(parameter);
             if (pages != null) {
@@ -61,6 +67,19 @@ final class LoginBoundary extends OncePerRequestFilter {
                     return;
                 }
                 target += "?" + parameter + "=" + pages[0];
+            }
+        }
+        if (CATALOGUE_PATH.matcher(path).matches()) {
+            String[] searches = request.getParameterValues("q");
+            if (searches != null) {
+                if (searches.length != 1) {
+                    response.sendError(400);
+                    return;
+                }
+                String search = searches[0].strip();
+                if (!search.isEmpty()) {
+                    target += (target.contains("?") ? "&" : "?") + "q=" + UriUtils.encode(search, StandardCharsets.UTF_8);
+                }
             }
         }
         response.sendRedirect("/oauth2/authorization/sotto?returnTo=" + URLEncoder.encode(target, StandardCharsets.UTF_8));

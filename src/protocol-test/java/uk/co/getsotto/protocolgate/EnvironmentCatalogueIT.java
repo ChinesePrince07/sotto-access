@@ -54,6 +54,12 @@ class EnvironmentCatalogueIT {
                 assertThat(publish(bobWeb, catalogue, token, env, "New label").statusCode()).isEqualTo(403);
                 var memberList = request(bobWeb, catalogue, null);
                 assertThat(memberList.body()).contains("Payments &lt;staging&gt;").doesNotContain("Publish environment");
+                try (var signedOut = browser()) {
+                    URI savedSearch = URI.create(catalogue + "?page=2&q=Payments%20%3Cstaging%3E");
+                    var search = signInAt(signedOut, bob, savedSearch);
+                    assertThat(search.body()).contains("value=\"Payments &lt;staging&gt;\"", "<span>Page 2</span>",
+                            "No environments match your search on this page.");
+                }
                 assertThat(request(bobWeb, shared, null).statusCode()).isEqualTo(200);
                 URI foreignLink = SETUP.resolve("/orgs/" + other + "/environments/" + env);
                 assertThat(request(bobWeb, foreignLink, null).statusCode()).isEqualTo(404);
