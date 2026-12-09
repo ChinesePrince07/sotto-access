@@ -143,10 +143,10 @@ class CloudEligibilityIT {
                 assertThat(submit(memberWeb, URI.create(environment + "/requests"), memberToken, "blocked").statusCode()).isEqualTo(403);
                 var queueView = request(reviewerWeb, queue, null);
                 assertThat(queueView.statusCode()).isEqualTo(200);
-                assertThat(queueView.body()).contains("Reporting", "Review actions are unavailable");
+                assertThat(queueView.body()).contains("Reporting", "Review actions are unavailable", "Show local time");
                 var grantView = request(reviewerWeb, awaitingGrant, null);
                 assertThat(grantView.statusCode()).isEqualTo(200);
-                assertThat(grantView.body()).contains("Payments", "Releases", "Review actions are unavailable")
+                assertThat(grantView.body()).contains("Payments", "Releases", "Review actions are unavailable", "Show local time")
                         .doesNotContain("Reporting");
                 var pausedReview = request(reviewerWeb, nextReview, null);
                 assertThat(pausedReview.statusCode()).isEqualTo(302);

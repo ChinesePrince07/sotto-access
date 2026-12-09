@@ -433,6 +433,22 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT})
+    void populatedReviewQueuesRenderUtcWithAnOptionalLocalTimeControl(String path) throws Exception {
+        var reviewer = signIn("reviewer");
+        var submitted = Instant.parse("2026-12-09T00:15:00.123456Z");
+        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", submitted);
+        var queuePage = new AccessRequests.QueuePage(List.of(entry), false, true);
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(queuePage);
+        when(requests.awaitingGrant(reviewer, ORG, 1)).thenReturn(queuePage);
+
+        assertThat(page(path)).contains(
+                "<time datetime=\"" + submitted + "\">9 Dec 2026, 00:15 UTC</time>",
+                "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" hidden>",
+                "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {1, 2})
     void awaitingGrantHistoryReturnsToThePageItCameFrom(int grantPage) throws Exception {
         var reviewer = signIn("reviewer");
@@ -473,7 +489,8 @@ class RequestReviewNavigationTest {
         assertThat(page(AWAITING_GRANT + "?page=3"))
                 .contains("No approved requests awaiting a grant on this page.",
                         "href=\"" + AWAITING_GRANT + "\">Go to first page</a>",
-                        "href=\"" + AWAITING_GRANT + "?page=2\">Previous page</a>");
+                        "href=\"" + AWAITING_GRANT + "?page=2\">Previous page</a>")
+                .doesNotContain("request-time-zone", "request-history-time.js");
     }
 
     @Test
@@ -484,7 +501,8 @@ class RequestReviewNavigationTest {
         assertThat(page(QUEUE + "?page=6"))
                 .contains("No pending requests to review on this page.",
                         "href=\"" + QUEUE + "\">Go to first page</a>",
-                        "href=\"" + QUEUE + "?page=5\">Previous page</a>");
+                        "href=\"" + QUEUE + "?page=5\">Previous page</a>")
+                .doesNotContain("request-time-zone", "request-history-time.js");
     }
 
     @ParameterizedTest
