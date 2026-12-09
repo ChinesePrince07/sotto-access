@@ -5,14 +5,24 @@ import { runInNewContext } from "node:vm";
 
 const script = new URL("../../main/resources/static/js/request-history-time.js", import.meta.url);
 const source = readFileSync(script, "utf8");
+const submitted = "2026-12-09T00:15:00.123456Z";
+const approved = "2026-12-09T00:45:00Z";
+const utc = ["9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:45 UTC"];
+const local = ["8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:45 GMT-8"];
+const instants = [submitted, submitted, approved];
 
-test("local time can cross midnight and switch back without changing the saved instants or order", () => {
-    const submitted = "2026-12-09T00:15:00.123456Z";
-    const approved = "2026-12-09T00:45:00Z";
-    const utc = ["9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:15 UTC", "9 Dec 2026, 00:45 UTC"];
-    const instants = [submitted, submitted, approved];
+function sessionStorage() {
+    const values = new Map();
+    return {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value)
+    };
+}
+
+function requestTimeView(storage = sessionStorage()) {
     const times = instants.map((dateTime, index) => ({ dateTime, textContent: utc[index] }));
     let change;
+    let pageShow;
     const toggle = {
         checked: true,
         addEventListener(event, handler) {
@@ -38,6 +48,16 @@ test("local time can cross midnight and switch back without changing the saved i
                 return times;
             }
         },
+        window: {
+            get sessionStorage() {
+                if (storage === null) throw new DOMException("Storage blocked", "SecurityError");
+                return storage;
+            },
+            addEventListener(event, handler) {
+                assert.equal(event, "pageshow");
+                pageShow = handler;
+            }
+        },
         Intl: {
             DateTimeFormat: function (locale, options) {
                 assert.equal(options.timeZone, undefined);
@@ -46,18 +66,60 @@ test("local time can cross midnight and switch back without changing the saved i
         }
     }, { filename: script.pathname });
 
-    assert.equal(control.hidden, false);
-    assert.equal(toggle.checked, false);
-    assert.deepEqual(times.map((time) => time.textContent), utc);
+    return {
+        control,
+        toggle,
+        times,
+        text: () => times.map((time) => time.textContent),
+        chooseLocalTime(checked) {
+            toggle.checked = checked;
+            change();
+        },
+        restoreFromCache() {
+            pageShow({ persisted: true });
+        }
+    };
+}
 
-    toggle.checked = true;
-    change();
-    assert.deepEqual(times.map((time) => time.textContent),
-        ["8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:15 GMT-8", "8 Dec 2026, 16:45 GMT-8"]);
-    assert.deepEqual(times.map((time) => time.dateTime), instants);
+test("local time can cross midnight and switch back without changing the saved instants or order", () => {
+    const view = requestTimeView();
+    assert.equal(view.control.hidden, false);
+    assert.equal(view.toggle.checked, false);
+    assert.deepEqual(view.text(), utc);
 
-    toggle.checked = false;
-    change();
-    assert.deepEqual(times.map((time) => time.textContent), utc);
-    assert.deepEqual(times.map((time) => time.dateTime), instants);
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), local);
+    assert.deepEqual(view.times.map((time) => time.dateTime), instants);
+
+    view.chooseLocalTime(false);
+    assert.deepEqual(view.text(), utc);
+    assert.deepEqual(view.times.map((time) => time.dateTime), instants);
+});
+
+test("the choice follows a tab between views, including a return to a cached page", () => {
+    const storage = sessionStorage();
+    const queue = requestTimeView(storage);
+    queue.chooseLocalTime(true);
+
+    const history = requestTimeView(storage);
+    assert.equal(history.toggle.checked, true);
+    assert.deepEqual(history.text(), local);
+    assert.deepEqual(requestTimeView().text(), utc);
+
+    history.chooseLocalTime(false);
+    queue.restoreFromCache();
+    assert.equal(queue.toggle.checked, false);
+    assert.deepEqual(queue.text(), utc);
+    assert.deepEqual(requestTimeView(storage).text(), utc);
+});
+
+test("a reader can still switch times on the current page with storage blocked", () => {
+    const view = requestTimeView(null);
+    assert.deepEqual(view.text(), utc);
+    view.chooseLocalTime(true);
+    assert.deepEqual(view.text(), local);
+    view.restoreFromCache();
+    assert.deepEqual(view.text(), local);
+    view.chooseLocalTime(false);
+    assert.deepEqual(view.text(), utc);
 });
