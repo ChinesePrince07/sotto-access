@@ -432,22 +432,37 @@ class RequestReviewNavigationTest {
         assertThat(pending).contains("href=\"" + QUEUE + "\" aria-current=\"page\">Pending requests</a>");
     }
 
-    @Test
-    void awaitingGrantKeepsItsOwnPaginationAndLinksToRequestHistory() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void awaitingGrantHistoryReturnsToThePageItCameFrom(int grantPage) throws Exception {
         var reviewer = signIn("reviewer");
         var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", Instant.EPOCH);
-        when(requests.awaitingGrant(reviewer, ORG, 2)).thenReturn(new AccessRequests.QueuePage(List.of(entry), true, false));
-        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Approved", false));
+        when(requests.awaitingGrant(reviewer, ORG, grantPage))
+                .thenReturn(new AccessRequests.QueuePage(List.of(entry), true, false));
+        when(requests.detail(reviewer, id)).thenReturn(
+                detail("Payments", "Approved", false), detail("Payments", "Fulfilled", false));
 
-        assertThat(page(AWAITING_GRANT + "?page=2")).contains(
+        var source = AWAITING_GRANT + (grantPage > 1 ? "?page=" + grantPage : "");
+        var destination = history + "?awaitingGrantPage=" + grantPage;
+        var list = page(source);
+        assertThat(list).contains(
                 "<h1>Awaiting grant</h1>",
                 "href=\"" + AWAITING_GRANT + "\" aria-current=\"page\">Awaiting grant</a>",
                 "href=\"" + QUEUE + "\">Pending requests</a>",
-                "href=\"" + AWAITING_GRANT + "?page=1\">Previous page</a>",
-                "href=\"" + AWAITING_GRANT + "?page=3\">Next page</a>",
-                "Review actions are unavailable.").containsPattern("<a href=\"" + Pattern.quote(history)
+                "href=\"" + AWAITING_GRANT + "?page=" + (grantPage + 1) + "\">Next page</a>",
+                "Review actions are unavailable.").containsPattern("<a href=\"" + Pattern.quote(destination)
                         + "\"\\s+aria-label=\"Payments, requested by member-alex\">Payments</a>");
-        assertThat(page(history)).contains("<dd>Approved</dd>", "Open environment in Sotto");
+        if (grantPage > 1) {
+            assertThat(list).contains("href=\"" + AWAITING_GRANT + "?page=1\">Previous page</a>");
+        }
+
+        var approved = page(destination);
+        assertThat(approved).contains("<dd>Approved</dd>", "Open environment in Sotto",
+                "id=\"direct-request-link\" href=\"" + history + "\"");
+        assertThat(link(approved, "Back to awaiting grant")).isEqualTo(source);
+        var fulfilled = page(destination);
+        assertThat(fulfilled).contains("<dd>Fulfilled</dd>");
+        assertThat(link(fulfilled, "Back to awaiting grant")).isEqualTo(source);
     }
 
     @Test

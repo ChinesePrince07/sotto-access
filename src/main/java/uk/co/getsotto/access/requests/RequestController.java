@@ -211,11 +211,15 @@ class RequestController {
 
     @GetMapping(HISTORY)
     String detail(@PathVariable UUID id, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(required = false) Integer awaitingGrantPage,
             @AuthenticationPrincipal SottoIdentity actor, Model model) {
-        if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        if (page < 1 || (awaitingGrantPage != null && awaitingGrantPage < 1)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
         model.addAttribute("detail", requests.detail(actor, id));
         model.addAttribute("id", id);
         model.addAttribute("page", page);
+        model.addAttribute("awaitingGrantPage", awaitingGrantPage);
         return "request-detail";
     }
 
