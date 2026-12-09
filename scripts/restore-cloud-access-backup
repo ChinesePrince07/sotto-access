@@ -3,6 +3,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -26,6 +27,9 @@ def restore(uri):
         raise ValueError("Supply one gs://bucket/access/YYYYMMDDTHHMMSSZ.dump archive")
     dump_started = datetime.strptime(match[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
     require_current(dump_started)
+    if not os.environ.get("PGDATABASE"):
+        raise ValueError("Set PGDATABASE to an empty recovery database.")
+
     metadata = json.loads(subprocess.check_output(
         ["gcloud", "storage", "objects", "describe", "--raw", "--format=json", uri]
     ))
