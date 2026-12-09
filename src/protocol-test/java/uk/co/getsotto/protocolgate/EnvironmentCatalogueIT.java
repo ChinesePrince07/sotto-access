@@ -327,8 +327,11 @@ class EnvironmentCatalogueIT {
                     SOTTO.resolve("/app" + shared.getPath()).toString()).doesNotContain("Approve request", "Declined");
             assertThat(action(requester, detail, requesterToken, "withdraw").statusCode()).isEqualTo(303);
             var withdrawn = request(requester, detail, null);
-            assertThat(withdrawn.body()).contains("<dd>Withdrawn</dd>", "<strong>Approved</strong>", "<strong>Withdrawn</strong>")
+            assertThat(withdrawn.body()).contains("<dd>Withdrawn</dd>", "<strong>Approved</strong>", "<strong>Withdrawn</strong>",
+                    "href=\"" + shared.getPath() + "\">Open published environment</a>")
                     .doesNotContain("Awaiting grant in Sotto", "Withdraw request");
+            assertThat(request(requester, shared, null).body()).contains("Request access for myself");
+            assertThat(request(reviewerWeb, detail, null).body()).doesNotContain("Open published environment");
             var next = submit(requester, SETUP.resolve(shared.getPath() + "/requests"), requesterToken, "");
             assertThat(next.statusCode()).isEqualTo(303);
             URI second = SETUP.resolve(location(next));
