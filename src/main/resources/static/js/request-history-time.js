@@ -17,11 +17,33 @@ try {
         return { element, utc: element.textContent, local: format.format(instant) };
     });
 
-    localTimeToggle.checked = false;
-    localTimeToggle.addEventListener("change", () => {
+    const preferenceKey = "sotto.access.requestTimes.local";
+    const renderTimes = () => {
         for (const { element, utc, local } of displays) {
             element.textContent = localTimeToggle.checked ? local : utc;
         }
+    };
+    const restorePreference = () => {
+        try {
+            localTimeToggle.checked = window.sessionStorage.getItem(preferenceKey) === "true";
+        } catch {
+            // Keep the current choice if the browser blocks storage.
+        }
+        renderTimes();
+    };
+
+    localTimeToggle.checked = false;
+    restorePreference();
+    localTimeToggle.addEventListener("change", () => {
+        renderTimes();
+        try {
+            window.sessionStorage.setItem(preferenceKey, String(localTimeToggle.checked));
+        } catch {
+            // The reader can still switch times on the current page.
+        }
+    });
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) restorePreference();
     });
     timeZoneControl.hidden = false;
 } catch (error) {
