@@ -16,7 +16,9 @@
     <p th:unless="${page.submissionAllowed}">You can view existing request history during the Sotto Cloud export window.</p>
     <section th:if="${page.open != null}">
         <p>Your request is <strong th:text="${page.open.state}"></strong>.</p>
-        <a th:href="@{/requests/{id}(id=${page.open.id})}">View your request</a>
+        <a th:href="${cataloguePage > 1}
+                   ? @{/requests/{id}(id=${page.open.id},page=${cataloguePage})}
+                   : @{/requests/{id}(id=${page.open.id})}">View your request</a>
     </section>
     <section th:if="${page.grantPresent}">
         <p>You already have a grant for this environment.</p>
