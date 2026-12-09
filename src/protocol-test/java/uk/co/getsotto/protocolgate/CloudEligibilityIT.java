@@ -92,6 +92,7 @@ class CloudEligibilityIT {
                 URI approved = SETUP.resolve(location(submitted));
                 pending = requestAccess(memberWeb, pendingEnvironment, memberToken);
                 assertThat(request(memberWeb, approved, null).body()).contains("Copy request link");
+                assertThat(request(memberWeb, SETUP.resolve("/js/request-history-time.js"), null).statusCode()).isEqualTo(200);
                 String reviewerToken = csrf(signInAt(reviewerWeb, reviewer, approved).body());
                 assertThat(action(reviewerWeb, approved, reviewerToken, "approve").statusCode()).isEqualTo(303);
                 assertThat(request(reviewerWeb, approved, null).body()).contains(

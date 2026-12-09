@@ -6,12 +6,14 @@
     <title th:text="|${detail.request.label} · Request history · Sotto Access|"></title>
     <link rel="stylesheet" href="/css/access.css">
     <script src="/js/request-link.js" defer></script>
+    <script src="/js/request-history-time.js" defer></script>
 </head>
 <body>
 <main>
     <h1 th:text="${detail.request.label}"></h1>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
+    <label id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
     <dl>
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
         <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"
