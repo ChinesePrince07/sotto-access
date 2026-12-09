@@ -3,6 +3,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import runpy
 import unittest
@@ -17,7 +18,19 @@ def uri(created):
     return f"gs://fixture/access/{created:%Y%m%dT%H%M%SZ}.dump"
 
 
+@patch.dict(os.environ, {"PGDATABASE": "fixture-recovery"})
 class CloudBackupRestoreTest(unittest.TestCase):
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
+    def test_requires_a_destination_before_using_cloud_storage(self, run, describe):
+        describe.return_value = json.dumps({"timeCreated": now.isoformat(), "generation": "12"})
+        for environment in ({}, {"PGDATABASE": ""}):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+                with self.assertRaisesRegex(ValueError, "Set PGDATABASE to an empty recovery database"):
+                    restore_cloud(uri(now - timedelta(minutes=1)))
+                describe.assert_not_called()
+                run.assert_not_called()
+
     @patch("subprocess.check_output")
     @patch("subprocess.run")
     def test_imports_only_the_checked_generation(self, run, describe):
