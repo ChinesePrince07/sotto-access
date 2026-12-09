@@ -46,6 +46,75 @@ class LoginBoundaryTest {
         }
     }
 
+    @Test
+    void signInKeepsTheCatalogueSearchAndPage() throws Exception {
+        var request = new MockHttpServletRequest("GET", CATALOGUE);
+        request.addParameter("q", "Café + staging & QA");
+        request.addParameter("page", "2");
+        request.addParameter("unused", "value");
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        String target = CATALOGUE + "?page=2&q=Caf%C3%A9%20%2B%20staging%20%26%20QA";
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + target);
+        assertThat(LoginBoundary.allowed(target)).isTrue();
+    }
+
+    @Test
+    void signInKeepsACatalogueSearchWithoutAPage() throws Exception {
+        var request = new MockHttpServletRequest("GET", CATALOGUE);
+        request.addParameter("q", "  staging  ");
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        String target = CATALOGUE + "?q=staging";
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + target);
+        assertThat(LoginBoundary.allowed(target)).isTrue();
+    }
+
+    @Test
+    void signInRefusesAnAmbiguousCatalogueSearch() throws Exception {
+        var request = new MockHttpServletRequest("GET", CATALOGUE);
+        request.addParameter("q", "first", "second");
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(400);
+        assertThat(response.getRedirectedUrl()).isNull();
+    }
+
+    @Test
+    void aCatalogueSearchReturnOnlyAcceptsAnEncodedTermAndAValidPage() {
+        for (String target : List.of(CATALOGUE + "?q=two words", CATALOGUE + "?q=bad%2",
+                CATALOGUE + "?q=staging&q=prod", CATALOGUE + "?q=staging&unused=1",
+                CATALOGUE + "?q=staging#results", CATALOGUE + "?page=0&q=staging",
+                CATALOGUE + "?page=2147483648&q=staging")) {
+            assertThat(LoginBoundary.allowed(target)).as(target).isFalse();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
+    void ignoresCatalogueSearchOnOtherPages(String path) throws Exception {
+        var request = new MockHttpServletRequest("GET", path);
+        request.addParameter("q", "staging");
+        var response = new MockHttpServletResponse();
+
+        LoginBoundary.startSignIn(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(302);
+        assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
+                .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path);
+        assertThat(LoginBoundary.allowed(path + "?q=staging")).isFalse();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {QUEUE, AWAITING_GRANT, CATALOGUE, ENVIRONMENT, UNPUBLICATION, EDIT_LABEL, REQUEST})
     void carriesOnlyThePageIntoSignIn(String path) throws Exception {
