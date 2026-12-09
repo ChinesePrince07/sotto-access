@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class LoginBoundaryTest {
     private static final String QUEUE = "/orgs/team/reviews";
+    private static final String NEXT_REVIEW = QUEUE + "/next";
     private static final String CATALOGUE = "/orgs/team/environments";
     private static final String ENVIRONMENT = CATALOGUE + "/staging";
     private static final String UNPUBLICATION = ENVIRONMENT + "/unpublish";
@@ -33,16 +34,17 @@ class LoginBoundaryTest {
         assertThat(LoginBoundary.allowed(path + "?page=02")).isTrue();
         assertThat(LoginBoundary.allowed(path + "?page=" + Integer.MAX_VALUE)).isTrue();
         for (String target : List.of(path + "?page=2147483648", path + "?page=2&filter=old",
-                "/orgs/team/connection?page=2", "/orgs/team/reviews/staging?page=2")) {
+                "/orgs/team/connection?page=2", "/orgs/team/reviews/staging?page=2", NEXT_REVIEW + "?page=2")) {
             assertThat(LoginBoundary.allowed(target)).as(target).isFalse();
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
+    @ValueSource(strings = {QUEUE, NEXT_REVIEW, CATALOGUE, ENVIRONMENT, UNPUBLICATION, REQUEST})
     void keepsTheDefaultDestinationWhenNoPageWasRequested(String path) throws Exception {
         var response = new MockHttpServletResponse();
         LoginBoundary.startSignIn(new MockHttpServletRequest("GET", path), response);
+        assertThat(response.getStatus()).isEqualTo(302);
         assertThat(URLDecoder.decode(response.getRedirectedUrl(), StandardCharsets.UTF_8))
                 .isEqualTo("/oauth2/authorization/sotto?returnTo=" + path);
     }

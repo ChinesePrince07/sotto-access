@@ -19,7 +19,7 @@ final class LoginBoundary extends OncePerRequestFilter {
             "/requests/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     private static final String IDENTIFIER = "[A-Za-z0-9_-]{1,128}";
     private static final String ORGANISATION = "/orgs/" + IDENTIFIER + "/";
-    private static final Pattern CONNECTION_PATH = Pattern.compile(ORGANISATION + "connection");
+    private static final Pattern UNPAGINATED_ORGANISATION_PATH = Pattern.compile(ORGANISATION + "(?:connection|reviews/next)");
     private static final Pattern PATH_WITH_OPTIONAL_PAGE = Pattern.compile(
             "(?:" + REQUEST_PATH + "|" + ORGANISATION + "(?:reviews|environments(?:/" + IDENTIFIER + "(?:/unpublish)?)?))"
                     + "(?:[?]page=0*([1-9][0-9]{0,9}))?");
@@ -31,7 +31,7 @@ final class LoginBoundary extends OncePerRequestFilter {
 
     static boolean allowed(String path) {
         if (path == null) return false;
-        if ("/".equals(path) || CONNECTION_PATH.matcher(path).matches()) return true;
+        if ("/".equals(path) || UNPAGINATED_ORGANISATION_PATH.matcher(path).matches()) return true;
         var page = PATH_WITH_OPTIONAL_PAGE.matcher(path);
         return page.matches() && (page.group(1) == null || Long.parseLong(page.group(1)) <= Integer.MAX_VALUE);
     }

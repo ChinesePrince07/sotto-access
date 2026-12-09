@@ -33,6 +33,7 @@ import uk.co.getsotto.access.sotto.ConnectionApi.Eligibility;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -44,6 +45,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RequestReviewNavigationTest {
     private static final String ORG = "test-org";
     private static final String QUEUE = "/orgs/" + ORG + "/reviews";
+    private static final String NEXT_REVIEW = QUEUE + "/next";
+    private static final String REVIEW_NEXT_LABEL = "Review next pending request";
     private static final String STALE_REVIEW_NOTICE = "Access skipped your decision because the request had already changed.";
     private static final String STALE_WITHDRAWAL_NOTICE = "Access skipped your withdrawal because the request had already changed.";
     private static final URI ENVIRONMENT = URI.create("https://sotto.test/app/orgs/test-org/environments/env");
@@ -101,7 +104,7 @@ class RequestReviewNavigationTest {
         when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(List.of(), false, true));
 
         var pending = page(requestPath);
-        assertThat(pending).contains(queueLink);
+        assertThat(pending).contains(queueLink).doesNotContain(REVIEW_NEXT_LABEL);
         if (queuePage > 1) {
             assertThat(pending).contains("action=\"" + actionPath + "\"");
         }
@@ -114,11 +117,53 @@ class RequestReviewNavigationTest {
 
         var decided = page(redirect.getHeader("Location"));
         assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", STALE_REVIEW_NOTICE);
+        assertThat(link(decided, REVIEW_NEXT_LABEL)).isEqualTo(NEXT_REVIEW);
         if (decision == AccessRequests.Action.APPROVE) {
             assertThat(decided).contains("href=\"" + ENVIRONMENT + "\">Open environment in Sotto</a>");
         }
         assertThat(page(queuePath)).contains("<h1>Review queue</h1>");
         verify(requests).queue(reviewer, ORG, queuePage);
+    }
+
+    @Test
+    void continuingUsesTheOldestRequestStillPendingAtTheTimeOfTheClick() throws Exception {
+        var reviewer = signIn("reviewer");
+        var alreadyHandled = new AccessRequests.QueueEntry(UUID.randomUUID(), "Billing", "alex", Instant.EPOCH);
+        var next = new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH.plusSeconds(1));
+        var later = new AccessRequests.QueueEntry(UUID.randomUUID(), "Releases", "lee", Instant.EPOCH.plusSeconds(2));
+        when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Declined", false));
+        when(requests.queue(reviewer, ORG, 1))
+                .thenReturn(new AccessRequests.QueuePage(List.of(alreadyHandled, next, later), false, true));
+
+        var destination = link(page(history + "?page=2"), REVIEW_NEXT_LABEL);
+        verify(requests, never()).queue(reviewer, ORG, 1);
+        when(requests.queue(reviewer, ORG, 1))
+                .thenReturn(new AccessRequests.QueuePage(List.of(next, later), false, true));
+        when(requests.detail(reviewer, next.id())).thenReturn(detail("Reporting", "Pending", false));
+
+        var selected = mvc.perform(get(destination))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", "/requests/" + next.id()))
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(page(selected)).contains("<h1>Reporting</h1>", "<dd>Pending</dd>", "Approve request", "Decline request")
+                .contains("href=\"" + QUEUE + "\">Review queue</a>").doesNotContain(REVIEW_NEXT_LABEL);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void continuingReturnsToTheQueueWhenThereIsNothingToReview(boolean reviewAllowed) throws Exception {
+        var reviewer = signIn("reviewer");
+        var entries = reviewAllowed ? List.<AccessRequests.QueueEntry>of()
+                : List.of(new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH));
+        var queue = new AccessRequests.QueuePage(entries, false, reviewAllowed);
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(queue);
+
+        var destination = mvc.perform(get(NEXT_REVIEW))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Location", QUEUE))
+                .andReturn().getResponse().getHeader("Location");
+        assertThat(page(destination)).contains("<h1>Review queue</h1>",
+                reviewAllowed ? "No pending requests to review on this page." : "Review actions are unavailable.");
     }
 
     @Test
@@ -600,7 +645,7 @@ class RequestReviewNavigationTest {
         when(requests.detail(requester, id)).thenReturn(detail("Payments", state, true));
 
         var rendered = page(history);
-        assertThat(rendered).contains("<dd>" + state + "</dd>");
+        assertThat(rendered).contains("<dd>" + state + "</dd>").doesNotContain(REVIEW_NEXT_LABEL);
         assertThat(link(rendered, "Requestable environments")).isEqualTo("/orgs/" + ORG + "/environments");
     }
 
@@ -612,6 +657,7 @@ class RequestReviewNavigationTest {
 
         assertThat(page(history)).doesNotContain("Review queue", QUEUE);
         mvc.perform(get(QUEUE)).andExpect(status().isForbidden());
+        mvc.perform(get(NEXT_REVIEW)).andExpect(status().isForbidden());
     }
 
     private static RuntimeException outage(boolean databaseOutage) {
