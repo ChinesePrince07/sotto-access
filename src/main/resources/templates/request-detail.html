@@ -13,7 +13,7 @@
     <h1 th:text="${detail.request.label}"></h1>
     <p th:if="${requestActionNotice}" role="status" th:text="${requestActionNotice}"></p>
     <p th:unless="${detail.eligibility.submit}">You can view existing request history during the Sotto Cloud export window.</p>
-    <label id="request-time-zone" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
+    <label id="request-time-zone" class="screen-only" hidden><input type="checkbox" autocomplete="off"> Show local time</label>
     <dl>
         <dt>Status</dt><dd th:text="${detail.request.state}"></dd>
         <dt>Submitted</dt><dd><time th:datetime="${detail.history[0].at}"
@@ -27,10 +27,10 @@
         <a th:href="${detail.membersUrl}">Manage members in Sotto</a></p>
     <th:block th:if="${detail.canReview()}"
               th:with="actionPath=${page > 1} ? @{/requests/{id}/actions(id=${id},page=${page})} : @{/requests/{id}/actions(id=${id})}">
-        <form method="post" th:action="${actionPath}">
+        <form method="post" th:action="${actionPath}" class="screen-only">
             <button type="submit" name="action" value="approve">Approve request</button>
         </form>
-        <form method="post" th:action="${actionPath}" class="publication decline-request">
+        <form method="post" th:action="${actionPath}" class="publication decline-request screen-only">
             <label for="decline-note">Decline note (optional)</label>
             <small id="decline-note-help">The requester will see this note in their request history. Use up to 500 characters.</small>
             <p id="decline-note-error" th:if="${declineNoteError}" role="alert" th:text="${declineNoteError}"></p>
@@ -62,7 +62,8 @@
         <p>Sotto confirmed the requester held the grant at the time shown in the history.</p>
         <a th:href="${detail.environmentUrl}">Open in Sotto</a>
     </section>
-    <form th:if="${detail.canWithdraw()}" method="post" th:action="@{${navigation.path('/requests/{id}/actions', id)}}">
+    <form th:if="${detail.canWithdraw()}" method="post" th:action="@{${navigation.path('/requests/{id}/actions', id)}}"
+          class="screen-only">
         <button type="submit" name="action" value="withdraw">Withdraw request</button>
     </form>
     <p th:if="${detail.canReviewNext()}">
@@ -82,8 +83,8 @@
     </ol>
     <p>You and current admins and owners of this organisation can open the
         <a id="direct-request-link" th:href="@{/requests/{id}(id=${id})}">direct request link</a>.</p>
-    <button id="copy-request" type="button" hidden>Copy request link</button>
-    <span id="copy-result" role="status"></span>
+    <button id="copy-request" class="screen-only" type="button" hidden>Copy request link</button>
+    <span id="copy-result" class="screen-only" role="status"></span>
     <noscript>Copy the address of the direct request link above to share the request.</noscript>
 </main>
 </body>

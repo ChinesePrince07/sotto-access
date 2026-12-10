@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -954,7 +955,7 @@ class RequestReviewNavigationTest {
 
         assertThat(page(history)).contains("datetime=\"" + submitted + "\"", "9 Dec 2026, 00:15 UTC",
                 "datetime=\"" + approved + "\"", "9 Dec 2026, 00:45 UTC",
-                "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" hidden>",
+                "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" class=\"screen-only\" hidden>",
                 "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
     }
 
@@ -967,6 +968,17 @@ class RequestReviewNavigationTest {
         assertThat(page(history)).doesNotContain("Review queue", QUEUE);
         mvc.perform(get(QUEUE)).andExpect(status().isForbidden());
         mvc.perform(get(NEXT_REVIEW)).andExpect(status().isForbidden());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"reviewer, false, 2", "requester, true, 1"})
+    void printedHistoryLeavesOutEveryFormAndPageControl(String user, boolean mine, int forms) throws Exception {
+        var identity = signIn(user);
+        when(requests.detail(identity, id)).thenReturn(detail("Payments", "Pending", mine));
+
+        var controls = Pattern.compile("<(?:form|label id=\"request-time-zone\"|button id=\"copy-request\"|span id=\"copy-result\")[^>]*>")
+                .matcher(page(history)).results().map(MatchResult::group).toList();
+        assertThat(controls).hasSize(forms + 3).allSatisfy(tag -> assertThat(tag).containsPattern("class=\"[^\"]*\\bscreen-only\\b"));
     }
 
     private static RuntimeException outage(boolean databaseOutage) {
