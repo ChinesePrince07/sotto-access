@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import unittest
 from unittest.mock import patch
 
 
 restore_cloud = runpy.run_path(str(Path(__file__).with_name("restore-cloud-access-backup")))["restore"]
+PREFLIGHT = [Path(__file__).with_name("restore-access-backup"), "--check-target"]
 now = datetime.now(timezone.utc)
 
 
@@ -33,12 +35,30 @@ class CloudBackupRestoreTest(unittest.TestCase):
 
     @patch("subprocess.check_output")
     @patch("subprocess.run")
+    def test_refuses_an_unusable_destination_before_cloud_storage(self, run, describe):
+        describe.return_value = json.dumps({"timeCreated": now.isoformat(), "generation": "12"})
+        run.side_effect = subprocess.CalledProcessError(1, PREFLIGHT)
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            restore_cloud(uri(now - timedelta(minutes=1)))
+
+        describe.assert_not_called()
+        run.assert_called_once_with(PREFLIGHT, check=True)
+
+    @patch("subprocess.check_output")
+    @patch("subprocess.run")
     def test_imports_only_the_checked_generation(self, run, describe):
         dump = uri(now - timedelta(days=1))
-        describe.return_value = json.dumps({"timeCreated": now.isoformat(), "generation": "12"})
+
+        def describe_archive(command):
+            run.assert_called_once_with(PREFLIGHT, check=True)
+            self.assertEqual(command, ["gcloud", "storage", "objects", "describe", "--raw", "--format=json", dump])
+            return json.dumps({"timeCreated": now.isoformat(), "generation": "12"})
 
         def download_or_restore(command, *, check):
             self.assertTrue(check)
+            if command == PREFLIGHT:
+                return
             if command[0] == "gcloud":
                 self.assertEqual(command[1:4], ["storage", "cp", dump + "#12"])
                 Path(command[4]).write_bytes(b"fixture archive")
@@ -46,9 +66,10 @@ class CloudBackupRestoreTest(unittest.TestCase):
                 self.assertEqual(command[0].name, "restore-access-backup")
                 self.assertEqual(command[1].read_bytes(), b"fixture archive")
 
+        describe.side_effect = describe_archive
         run.side_effect = download_or_restore
         restore_cloud(dump)
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
         self.assertFalse(run.call_args.args[0][1].exists())
 
     @patch("subprocess.check_output")
@@ -65,7 +86,7 @@ class CloudBackupRestoreTest(unittest.TestCase):
         describe.return_value = json.dumps({"timeCreated": (now - timedelta(days=30)).isoformat(), "generation": "12"})
         with self.assertRaisesRegex(ValueError, "outside the 30 day restore window"):
             restore_cloud(uri(now))
-        run.assert_not_called()
+        run.assert_called_once_with(PREFLIGHT, check=True)
 
     @patch("subprocess.check_output")
     @patch("subprocess.run")
@@ -80,10 +101,12 @@ class CloudBackupRestoreTest(unittest.TestCase):
             ({"timeCreated": now.isoformat(), "generation": 12}, "generation"),
             ([], "metadata object"),
         ]:
-            with self.subTest(metadata=metadata), self.assertRaisesRegex(ValueError, f"Cloud Storage.*{field}"):
+            with self.subTest(metadata=metadata):
+                run.reset_mock()
                 describe.return_value = json.dumps(metadata)
-                restore_cloud(uri(now))
-        run.assert_not_called()
+                with self.assertRaisesRegex(ValueError, f"Cloud Storage.*{field}"):
+                    restore_cloud(uri(now))
+                run.assert_called_once_with(PREFLIGHT, check=True)
 
 
 if __name__ == "__main__":

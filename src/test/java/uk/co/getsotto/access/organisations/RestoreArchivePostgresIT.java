@@ -4,6 +4,7 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.MountableFile;
 
@@ -20,7 +21,21 @@ class RestoreArchivePostgresIT {
                     pg.getUsername(), pg.getPassword());
             new JdbcTemplate(source).execute("CREATE DATABASE recovered");
             var recovered = new JdbcTemplate(target);
+            var missing = checkTarget(pg);
+            assertThat(missing.getExitCode()).isNotZero();
+            assertThat(missing.getStderr()).contains("Use an empty access schema in the recovery database");
+
             recovered.execute("CREATE SCHEMA access");
+            var empty = checkTarget(pg);
+            assertThat(empty.getExitCode()).as(empty.getStderr()).isZero();
+
+            recovered.execute("CREATE DOMAIN access.recovery_marker AS text");
+            var occupied = checkTarget(pg);
+            assertThat(occupied.getExitCode()).isNotZero();
+            assertThat(occupied.getStderr()).contains("Use an empty access schema in the recovery database");
+            assertThat(recovered.queryForObject("SELECT to_regtype('access.recovery_marker') IS NOT NULL", Boolean.class)).isTrue();
+            recovered.execute("DROP DOMAIN access.recovery_marker");
+
             Flyway.configure().defaultSchema("access").dataSource(source).target("1").load().migrate();
             // The archive imports successfully but has no organisation table to arm.
             dump(pg);
@@ -38,6 +53,11 @@ class RestoreArchivePostgresIT {
             assertThat(recovered.queryForObject("SELECT restore_check_at IS NOT NULL FROM access.organisation_connections", Boolean.class)).isTrue();
             assertThat(recovered.queryForObject("SELECT count(*) FROM access.available_organisation_connections", Integer.class)).isZero();
         }
+    }
+
+    private static ExecResult checkTarget(PostgreSQLContainer pg) throws Exception {
+        return pg.execInContainer("env", "PGUSER=" + pg.getUsername(), "PGDATABASE=recovered",
+                "/tmp/restore-access-backup", "--check-target");
     }
 
     private static void dump(PostgreSQLContainer pg) throws Exception {
