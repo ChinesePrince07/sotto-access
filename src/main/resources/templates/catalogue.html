@@ -25,7 +25,7 @@
     <ul th:unless="${catalogue.entries.isEmpty()}">
         <li th:each="entry : ${catalogue.entries}">
             <a th:href="@{${navigation.path('/orgs/{org}/environments/{id}', org, entry.id)}}"
-               th:text="${entry.label}"></a>
+               th:text="|${entry.label} (${entry.id})|"></a>
             <a th:if="${catalogue.canPublish}"
                th:href="@{${navigation.path('/orgs/{org}/environments/{id}/edit-label', org, entry.id)}}"
                th:aria-label="|Edit label for ${entry.label}|">Edit label</a>

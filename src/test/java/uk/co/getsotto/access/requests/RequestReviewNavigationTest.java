@@ -474,7 +474,7 @@ class RequestReviewNavigationTest {
         assertThat(recovery).isEqualTo(catalogue + (cataloguePage > 1 ? "?page=" + cataloguePage : ""));
         assertThat(html).contains("<h1>Unpublish environment</h1>", "This page is unavailable.")
                 .doesNotContain("Confirm unpublication");
-        assertThat(page(recovery)).contains(">Staging</a>");
+        assertThat(page(recovery)).contains(">Staging (staging)</a>");
     }
 
     @ParameterizedTest
@@ -720,6 +720,26 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void memberCanDistinguishAndOpenEnvironmentsWithTheSameLabel() throws Exception {
+        var member = signIn("requester");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var entries = List.of(new EnvironmentCatalogue.Environment("payments-live", "Payments"),
+                new EnvironmentCatalogue.Environment("payments-test", "Payments"));
+        var firstPage = new EnvironmentCatalogue.Page(entries, false, false, false);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(member, ORG, Map.of(1, firstPage)));
+
+        var listed = page(catalogue);
+        for (var entry : entries) {
+            when(requests.inspect(member, ORG, entry.id())).thenReturn(requestableEnvironment(null));
+            var destination = link(listed, "Payments (" + entry.id() + ")");
+            assertThat(destination).isEqualTo(catalogue + "/" + entry.id());
+            assertThat(page(destination)).contains("<h1>Payments</h1>");
+            verify(requests).inspect(member, ORG, entry.id());
+        }
+    }
+
+    @Test
     void memberCanFollowAnEnvironmentLinkAndReturnToTheSameCataloguePage() throws Exception {
         var member = signIn("requester");
         var catalogue = "/orgs/" + ORG + "/environments";
@@ -733,12 +753,12 @@ class RequestReviewNavigationTest {
 
         var listed = page(catalogue + "?page=2");
         assertThat(listed).contains("<span>Page 2</span>");
-        var environment = page(link(listed, "Payments"));
+        var environment = page(link(listed, "Payments (env)"));
         assertThat(environment).contains("<h1>Payments</h1>");
         assertThat(page(link(environment, "Requestable environments")))
-                .contains("<span>Page 2</span>", ">Payments</a>").doesNotContain(">Staging</a>");
+                .contains("<span>Page 2</span>", ">Payments (env)</a>").doesNotContain(">Staging (staging)</a>");
         assertThat(page(link(page(catalogue + "/env"), "Requestable environments")))
-                .contains("<span>Page 1</span>", ">Staging</a>");
+                .contains("<span>Page 1</span>", ">Staging (staging)</a>");
     }
 
     @Test
@@ -754,10 +774,10 @@ class RequestReviewNavigationTest {
         var query = "?page=2&q=Payments%20%2B%20staging";
         var results = page(catalogue + query);
 
-        var destination = link(results, "Payments");
+        var destination = link(results, "Payments (env)");
         assertThat(destination).isEqualTo(catalogue + "/env" + query);
         var returned = page(link(page(destination), "Requestable environments"));
-        assertThat(returned).contains("value=\"Payments + staging\"", "<span>Page 2</span>", ">Payments</a>");
+        assertThat(returned).contains("value=\"Payments + staging\"", "<span>Page 2</span>", ">Payments (env)</a>");
     }
 
     @ParameterizedTest
@@ -859,7 +879,7 @@ class RequestReviewNavigationTest {
         assertThat(error).contains("This page is unavailable.")
                 .doesNotContain("Retry this page", "Request access for myself", reason);
         assertThat(page(link(error, "Return to catalogue")))
-                .contains("<span>Page 2</span>", ">Staging</a>");
+                .contains("<span>Page 2</span>", ">Staging (staging)</a>");
     }
 
     @ParameterizedTest

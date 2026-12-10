@@ -112,7 +112,7 @@ class CatalogueViewTest {
 
         var recovered = mvc.perform(get(path)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(recovered).contains("<span>Page 2</span>", ">Staging</a>").doesNotContain("Retry this page");
+        assertThat(recovered).contains("<span>Page 2</span>", ">Staging (staging)</a>").doesNotContain("Retry this page");
     }
 
     @Test
@@ -190,7 +190,7 @@ class CatalogueViewTest {
 
         String encodedSearch = "STAGING%20%2B%20%26";
         var next = CATALOGUE + "?page=2&amp;q=" + encodedSearch;
-        assertThat(first).contains(">Payments staging + &amp;</a>", "value=\"STAGING + &amp;\"",
+        assertThat(first).contains(">Payments staging + &amp; (staging)</a>", "value=\"STAGING + &amp;\"",
                 "href=\"" + next + "\">Next page</a>");
 
         var empty = mvc.perform(get(URI.create(next.replace("&amp;", "&"))))
@@ -203,7 +203,7 @@ class CatalogueViewTest {
         var cleared = mvc.perform(get(CATALOGUE))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
 
-        assertThat(cleared).contains(">Live</a>").doesNotContain("Clear search");
+        assertThat(cleared).contains(">Live (live)</a>").doesNotContain("Clear search");
     }
 
     @Test
@@ -215,7 +215,7 @@ class CatalogueViewTest {
                         .param("environment", "published").param("label", "Payments").param("page", "2").param("q", "staging"))
                 .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains(">Payments staging</a>", "<span>Page 2</span>",
+        assertThat(html).contains(">Payments staging (staging)</a>", "<span>Page 2</span>",
                 "href=\"" + CATALOGUE + "?page=1&amp;q=staging\">Previous page</a>");
     }
 
@@ -281,7 +281,7 @@ class CatalogueViewTest {
                 .andExpect(status().is(environment.equals("published") ? 409 : 400))
                 .andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("href=\"" + CATALOGUE + "/staging?page=2\"", ">Staging</a>",
+        assertThat(html).contains("href=\"" + CATALOGUE + "/staging?page=2\"", ">Staging (staging)</a>",
                 "<span>Page 2</span>", "value=\"" + environment + "\"", "value=\"Payments\"");
     }
 
@@ -296,12 +296,12 @@ class CatalogueViewTest {
 
         var firstPage = mvc.perform(get(CATALOGUE)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(firstPage).contains(">Payments &amp; &lt;staging&gt;</a>");
+        assertThat(firstPage).contains(">Payments &amp; &lt;staging&gt; (published)</a>");
 
         var conflict = mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("environment", "published").param("label", "Payments").param("page", "2"))
                 .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
-        assertThat(conflict).contains("<span>Page 2</span>", ">Reporting</a>",
+        assertThat(conflict).contains("<span>Page 2</span>", ">Reporting (reporting)</a>",
                 "This environment is already published as “Payments &amp; &lt;staging&gt;”.")
                 .doesNotContain("Payments & <staging>");
         assertThat(input(conflict, "label")).contains("value=\"Payments\"");
@@ -374,7 +374,7 @@ class CatalogueViewTest {
         assertThat(destination).isEqualTo(CATALOGUE + query);
         var returned = mvc.perform(get(URI.create(destination))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(returned).contains("value=\"staging + QA\"", "<span>Page 2</span>", ">Reporting staging + QA</a>");
+        assertThat(returned).contains("value=\"staging + QA\"", "<span>Page 2</span>", ">Reporting staging + QA (reporting)</a>");
     }
 
     @Test
