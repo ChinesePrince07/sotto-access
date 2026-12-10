@@ -49,7 +49,7 @@
                     : @{/orgs/{org}/reviews(org=${detail.org})}">Review queue</a>
     </p>
     <p th:if="${detail.mine}">
-        <a th:if="${detail.request.state == 'Withdrawn'}"
+        <a th:if="${detail.request.state == 'Withdrawn' or detail.request.state == 'Declined'}"
            th:href="@{${navigation.path('/orgs/{org}/environments/{env}', detail.org, detail.environmentId)}}">Open published environment</a>
         <a th:href="@{${navigation.path('/orgs/{org}/environments', detail.org)}}">Requestable environments</a>
     </p>

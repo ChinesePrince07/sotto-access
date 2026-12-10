@@ -120,7 +120,8 @@ class RequestReviewNavigationTest {
         verify(requests).act(reviewer, id, decision, null);
 
         var decided = page(redirect.getHeader("Location"));
-        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", "Decline note", STALE_REVIEW_NOTICE);
+        assertThat(decided).contains(queueLink).doesNotContain("Approve request", "Decline request", "Decline note",
+                "Open published environment", STALE_REVIEW_NOTICE);
         assertThat(link(decided, REVIEW_NEXT_LABEL)).isEqualTo(NEXT_REVIEW);
         if (decision == AccessRequests.Action.APPROVE) {
             assertThat(decided).contains("href=\"" + ENVIRONMENT + "\">Open environment in Sotto</a>");
@@ -893,22 +894,24 @@ class RequestReviewNavigationTest {
         assertThat(link(rendered, "Requestable environments")).isEqualTo("/orgs/" + ORG + "/environments");
     }
 
-    @Test
-    void withdrawnHistoryReopensTheRenamedEnvironmentWithoutSubmittingARequest() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"Withdrawn", "Declined"})
+    void declinedOrWithdrawnHistoryReopensTheRenamedEnvironmentWithoutSubmittingARequest(String state) throws Exception {
         var requester = signIn("requester");
         var environmentPath = "/orgs/" + ORG + "/environments/env";
-        var oldHistoryPath = history + "?page=2";
+        var query = "?page=2&q=Payments%20%2B%20staging";
+        var oldHistoryPath = history + query;
         var newId = UUID.randomUUID();
-        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", "Withdrawn", true));
+        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", state, true));
         when(requests.inspect(requester, ORG, "env")).thenReturn(
                 new AccessRequests.Page("Ledger sandbox", null, false, true, ENVIRONMENT, MEMBERS, null, true));
 
         var originalHistory = page(oldHistoryPath);
-        assertThat(originalHistory).contains("<h1>Payments demo</h1>", "<dd>Withdrawn</dd>");
+        assertThat(originalHistory).contains("<h1>Payments demo</h1>", "<dd>" + state + "</dd>");
         var reopened = link(originalHistory, "Open published environment");
-        assertThat(reopened).isEqualTo(environmentPath + "?page=2");
+        assertThat(reopened).isEqualTo(environmentPath + query);
         assertThat(page(reopened)).contains("<h1>Ledger sandbox</h1>", "Request access for myself",
-                "action=\"" + environmentPath + "/requests?page=2\"");
+                "action=\"" + environmentPath + "/requests" + query.replace("&", "&amp;") + "\"");
         assertThat(page(oldHistoryPath)).isEqualTo(originalHistory);
         verify(requests, times(2)).detail(requester, id);
         verify(requests).inspect(requester, ORG, "env");
@@ -916,16 +919,17 @@ class RequestReviewNavigationTest {
 
         when(requests.submit(requester, ORG, "env", "new handover")).thenReturn(new AccessRequests.Page(
                 "Ledger sandbox", new AccessRequests.Open(newId, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true));
-        mvc.perform(post(environmentPath + "/requests?page=2").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        mvc.perform(post(URI.create(environmentPath + "/requests" + query)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("reason", "new handover"))
-                .andExpect(status().isSeeOther()).andExpect(header().string("Location", "/requests/" + newId + "?page=2"));
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", "/requests/" + newId + query));
     }
 
-    @Test
-    void reopeningFromWithdrawnHistoryShowsTheExistingRequestOrUnavailablePage() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"Withdrawn", "Declined"})
+    void reopeningFromSavedHistoryShowsTheExistingRequestOrUnavailablePage(String state) throws Exception {
         var requester = signIn("requester");
         var newer = UUID.randomUUID();
-        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", "Withdrawn", true));
+        when(requests.detail(requester, id)).thenReturn(detail("Payments demo", state, true));
         when(requests.inspect(requester, ORG, "env")).thenReturn(new AccessRequests.Page(
                 "Ledger sandbox", new AccessRequests.Open(newer, "Pending"), false, true, ENVIRONMENT, MEMBERS, null, true))
                 .thenThrow(new AccessRequests.Missing());
