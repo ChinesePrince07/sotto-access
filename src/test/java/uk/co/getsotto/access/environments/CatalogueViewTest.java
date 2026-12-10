@@ -409,7 +409,8 @@ class CatalogueViewTest {
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("version", "7").param("label", draft))
                 .andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
-        assertThat(html).contains("<p id=\"label-error\" role=\"alert\">", "Enter a display label of 1 to 120 characters");
+        assertThat(html).contains("<p id=\"label-error\" role=\"alert\">",
+                "Enter a display label of 1 to 120 characters on one line. Remove 1 character.");
         assertThat(input(html, "label")).contains("value=\"" + draft + "\"", "aria-invalid=\"true\"",
                 "aria-describedby=\"label-error label-help\"");
         assertThat(input(html, "version")).contains("value=\"7\"");
@@ -495,6 +496,10 @@ class CatalogueViewTest {
                 Arguments.of("invalid id", "Payments", 400, "environment", "publication-error",
                         ENVIRONMENT_ERROR),
                 Arguments.of("env", "x".repeat(121), 400, "label", "publication-error label-help",
+                        "Enter a display label of 1 to 120 characters on one line. Remove 1 character."),
+                Arguments.of("env", "x".repeat(122) + "🌱", 400, "label", "publication-error label-help",
+                        "Enter a display label of 1 to 120 characters on one line. Remove 3 characters."),
+                Arguments.of("env", "x".repeat(60) + "\n" + "x".repeat(61), 400, "label", "publication-error label-help",
                         "Enter a display label of 1 to 120 characters on one line."),
                 Arguments.of("missing", "Payments", 400, "environment", "publication-error",
                         "Sotto could not find that environment in this organisation."),
