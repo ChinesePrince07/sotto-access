@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.HandlerMapping;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
@@ -24,6 +25,8 @@ import uk.co.getsotto.access.sotto.SottoClient.Failure;
 class CatalogueController {
     static final String CATALOGUE = "/orgs/{org}/environments";
     private static final String EDIT_LABEL = "/{environment}/edit-label";
+    private static final String CATALOGUE_HEADING = "Requestable environments";
+    private static final String EDIT_LABEL_HEADING = "Edit environment label";
     private final EnvironmentCatalogue catalogue;
 
     CatalogueController(EnvironmentCatalogue catalogue) { this.catalogue = catalogue; }
@@ -84,7 +87,7 @@ class CatalogueController {
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", navigation.path(CATALOGUE + EDIT_LABEL, org, environment));
             model.addAttribute("returnLabel", "Return to label editor");
-            return unavailableError(response, model, failure);
+            return unavailableError(response, model, EDIT_LABEL_HEADING, failure);
         }
         return showEnvironment(org, environment, navigation, response);
     }
@@ -102,7 +105,7 @@ class CatalogueController {
     private String missingLabelEditor(String org, CatalogueNavigation navigation, HttpServletResponse response, Model model) {
         model.addAttribute("returnPath", navigation.path(CATALOGUE, org));
         model.addAttribute("returnLabel", "Return to catalogue");
-        return error(response, model, 404, "This environment label is unavailable.");
+        return error(response, model, EDIT_LABEL_HEADING, 404, "This environment label is unavailable.");
     }
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")
@@ -114,7 +117,7 @@ class CatalogueController {
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", CatalogueNavigation.from(page, query).path(CATALOGUE, org));
             model.addAttribute("returnLabel", "Return to catalogue");
-            return unavailableError(response, model, failure);
+            return unavailableError(response, model, CATALOGUE_HEADING, failure);
         }
     }
 
@@ -154,29 +157,34 @@ class CatalogueController {
     @ExceptionHandler({Failure.class, MetadataUnavailable.class, DataAccessResourceFailureException.class})
     String unavailable(HttpServletRequest request, HttpServletResponse response, Model model, Exception failure) {
         model.addAttribute("retryRead", "GET".equals(request.getMethod()));
-        return unavailableError(response, model, failure);
+        return unavailableError(response, model, heading(request), failure);
     }
 
     @ExceptionHandler(AccessDeniedException.class)
-    String forbidden(HttpServletResponse response, Model model) {
-        return error(response, model, 403, "You do not have access to this action or environment.");
+    String forbidden(HttpServletRequest request, HttpServletResponse response, Model model) {
+        return error(response, model, heading(request), 403, "You do not have access to this action or environment.");
     }
 
     @ExceptionHandler(EnvironmentCatalogue.InvalidInput.class)
-    String invalid(EnvironmentCatalogue.InvalidInput invalid, HttpServletResponse response, Model model) {
-        return error(response, model, 400, invalid.getMessage());
+    String invalid(EnvironmentCatalogue.InvalidInput invalid, HttpServletRequest request, HttpServletResponse response, Model model) {
+        return error(response, model, heading(request), 400, invalid.getMessage());
     }
 
-    private String unavailableError(HttpServletResponse response, Model model, Exception failure) {
+    private static String heading(HttpServletRequest request) {
+        var route = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        return (CATALOGUE + EDIT_LABEL).equals(route) ? EDIT_LABEL_HEADING : CATALOGUE_HEADING;
+    }
+
+    private String unavailableError(HttpServletResponse response, Model model, String heading, Exception failure) {
         String message = failure instanceof DataAccessResourceFailureException
                 ? "Sotto Access is temporarily unavailable. Try again shortly."
                 : "Sotto is temporarily unavailable. Try again shortly.";
-        return error(response, model, 503, message);
+        return error(response, model, heading, 503, message);
     }
 
-    private String error(HttpServletResponse response, Model model, int status, String message) {
+    private String error(HttpServletResponse response, Model model, String heading, int status, String message) {
         response.setStatus(status);
-        model.addAttribute("heading", "Requestable environments");
+        model.addAttribute("heading", heading);
         model.addAttribute("message", message);
         return "catalogue-message";
     }

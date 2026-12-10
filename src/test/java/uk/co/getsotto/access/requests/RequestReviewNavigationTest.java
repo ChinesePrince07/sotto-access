@@ -361,6 +361,18 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void unpublicationPreviewOutageNamesTheActionAndOffersToRetry() throws Exception {
+        var owner = signIn("owner");
+        when(unpublication.preview(owner, ORG, "env")).thenThrow(outage(true));
+
+        var html = mvc.perform(get("/orgs/" + ORG + "/environments/env/unpublish?page=2&q=staging"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<title>Unpublish environment · Sotto Access</title>",
+                "<h1>Unpublish environment</h1>", unavailableMessage(true), "Retry this page");
+    }
+
+    @Test
     void unpublicationPreviewCarriesTheCataloguePage() throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";

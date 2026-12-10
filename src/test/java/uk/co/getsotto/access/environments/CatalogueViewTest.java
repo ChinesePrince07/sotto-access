@@ -367,7 +367,7 @@ class CatalogueViewTest {
 
         var error = mvc.perform(request).andExpect(status().isNotFound())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(error).doesNotContain("Save label", "Unsaved label");
+        assertThat(error).contains("<h1>Edit environment label</h1>").doesNotContain("Save label", "Unsaved label");
         var link = Pattern.compile("<a href=\"([^\"]+)\">Return to catalogue</a>").matcher(error);
         assertThat(link.find()).as("return to catalogue link").isTrue();
         var destination = link.group(1).replace("&amp;", "&");
@@ -375,6 +375,17 @@ class CatalogueViewTest {
         var returned = mvc.perform(get(URI.create(destination))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(returned).contains("value=\"staging + QA\"", "<span>Page 2</span>", ">Reporting staging + QA</a>");
+    }
+
+    @Test
+    void labelEditorOutageNamesTheEditorAndOffersToRetry() throws Exception {
+        doThrow(new MetadataUnavailable()).when(catalogue).labelForEdit(owner, ORG, "staging");
+
+        var html = mvc.perform(get(CATALOGUE + "/staging/edit-label?page=2&q=staging"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("<title>Edit environment label · Sotto Access</title>",
+                "<h1>Edit environment label</h1>", "Sotto is temporarily unavailable.", "Retry this page");
     }
 
     @Test
@@ -386,7 +397,8 @@ class CatalogueViewTest {
                         .param("version", "7").param("label", "Renamed"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
 
-        assertThat(html).contains("href=\"" + editor + "?page=2&amp;q=staging%20%2B%20QA\">Return to label editor</a>");
+        assertThat(html).contains("<h1>Edit environment label</h1>",
+                "href=\"" + editor + "?page=2&amp;q=staging%20%2B%20QA\">Return to label editor</a>");
     }
 
     @Test
