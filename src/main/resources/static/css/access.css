@@ -64,3 +64,14 @@ p {
 .reason {
     white-space: pre-wrap;
 }
+
+@media print {
+    main {
+        max-inline-size: none;
+        padding: 0;
+    }
+
+    .screen-only {
+        display: none;
+    }
+}
