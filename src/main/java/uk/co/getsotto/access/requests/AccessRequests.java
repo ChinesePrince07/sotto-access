@@ -46,7 +46,7 @@ class AccessRequests {
                     event.state().equals(Action.APPROVE.outcome) || event.state().equals(Action.DECLINE.outcome));
         }
     }
-    record QueueEntry(UUID id, String label, String requester, Instant submittedAt) {}
+    record QueueEntry(UUID id, String label, String requester, Instant submittedAt, Instant approvedAt) {}
     record QueuePage(List<QueueEntry> entries, boolean hasNext, boolean reviewAllowed) {}
     private record Viewer(UUID activeAttempt, boolean needsReviewer) {}
     private record Reference(String org, String env, String requester, String state) {}
@@ -215,12 +215,21 @@ class AccessRequests {
         requireEligibility(policy.readHistory());
         final int pageSize = 12;
         var rows = db.query("""
-                SELECT r.id, r.label, r.requester_id, submission.recorded_at FROM access_requests r
+                SELECT r.id, r.label, r.requester_id, submission.recorded_at,
+                       CASE WHEN r.state = 'Approved' THEN (
+                           SELECT recorded_at FROM request_history WHERE request_id = r.id AND state = 'Approved'
+                           ORDER BY id DESC LIMIT 1
+                       ) END
+                FROM access_requests r
                 JOIN available_organisation_connections c USING (issuer, org_id)
                 JOIN LATERAL (SELECT recorded_at FROM request_history WHERE request_id = r.id ORDER BY id LIMIT 1) submission ON true
                 WHERE r.issuer = ? AND r.org_id = ? AND c.active_attempt = ? AND r.state = ? AND r.requester_id <> ?
                 ORDER BY submission.recorded_at, r.id LIMIT ? OFFSET ?
-                """, (rs, i) -> new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getTimestamp(4).toInstant()),
+                """, (rs, i) -> {
+                    var approval = rs.getTimestamp(5);
+                    return new QueueEntry(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                            rs.getTimestamp(4).toInstant(), approval == null ? null : approval.toInstant());
+                },
                 member.issuer(), member.org(), member.activeAttempt(), state, actor.userId(), pageSize + 1, (page - 1L) * pageSize);
         return new QueuePage(rows.stream().limit(pageSize).toList(), rows.size() > pageSize, policy.review());
     }

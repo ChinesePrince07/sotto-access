@@ -283,10 +283,22 @@ class AccessRequestsPostgresIT {
         assertThat(second.hasNext()).isFalse();
         assertThat(second.entries()).extracting(AccessRequests.QueueEntry::id).containsExactly(ids.getLast());
 
-        for (UUID id : ids) requests.act(actor, id, APPROVE, null);
+        for (UUID id : ids.reversed()) requests.act(actor, id, APPROVE, null);
         assertThat(requests.queue(actor, org, 1).entries()).isEmpty();
-        assertThat(requests.awaitingGrant(actor, org, 1)).isEqualTo(first);
-        assertThat(requests.awaitingGrant(actor, org, 2)).isEqualTo(second);
+        assertApprovedPage(first, requests.awaitingGrant(actor, org, 1));
+        assertApprovedPage(second, requests.awaitingGrant(actor, org, 2));
+    }
+
+    private void assertApprovedPage(AccessRequests.QueuePage pending, AccessRequests.QueuePage approved) {
+        assertThat(approved.hasNext()).isEqualTo(pending.hasNext());
+        assertThat(approved.reviewAllowed()).isEqualTo(pending.reviewAllowed());
+        var expected = pending.entries().stream().map(entry -> {
+            var decision = requests.detail(actor, entry.id()).history().getLast();
+            assertThat(decision.state()).isEqualTo("Approved");
+            assertThat(decision.at()).isAfter(entry.submittedAt());
+            return new AccessRequests.QueueEntry(entry.id(), entry.label(), entry.requester(), entry.submittedAt(), decision.at());
+        }).toList();
+        assertThat(approved.entries()).containsExactlyElementsOf(expected);
     }
 
     @Test
