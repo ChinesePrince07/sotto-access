@@ -373,6 +373,32 @@ class RequestReviewNavigationTest {
     }
 
     @Test
+    void unpublicationReturnsToTheFilteredCatalogue() throws Exception {
+        var owner = signIn("owner");
+        var catalogue = "/orgs/" + ORG + "/environments";
+        var entries = List.of(new EnvironmentCatalogue.Environment("env", "Payments + staging"));
+        var result = new EnvironmentCatalogue.Page(entries, true, false, true);
+        mvc = views(new RequestController(requests, unpublication),
+                CatalogueViewFixture.controller(owner, ORG, Map.of(2, result), "Payments + staging"));
+        when(unpublication.preview(owner, ORG, "env"))
+                .thenReturn(new EnvironmentUnpublication.Preview("Payments + staging", 7, 0, 0));
+
+        var query = "?page=2&q=Payments%20%2B%20staging";
+        var destination = catalogue + query;
+        var preview = link(page(destination), "Unpublish");
+        assertThat(preview).isEqualTo(catalogue + "/env/unpublish" + query);
+        var confirmation = page(preview);
+        assertThat(link(confirmation, "Cancel")).isEqualTo(destination);
+        assertThat(formAction(confirmation)).isEqualTo(preview);
+
+        mvc.perform(post(URI.create(formAction(confirmation))).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", destination))
+                .andExpect(flash().attribute("unpublished", true));
+        verify(unpublication).confirm(owner, ORG, "env", 7L);
+    }
+
+    @Test
     void unpublicationPreviewsDistinguishEnvironmentsWithTheSameLabel() throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
@@ -391,16 +417,17 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1, false", "2, false", "2, true"})
-    void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage, boolean databaseOutage) throws Exception {
+    @CsvSource({"1, false, false", "2, false, false", "2, true, true"})
+    void unavailableUnpublicationLetsTheOwnerReopenThePreview(int cataloguePage, boolean databaseOutage, boolean filtered)
+            throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
         var preview = catalogue + "/env/unpublish";
-        var query = "?page=" + cataloguePage;
+        var query = "?page=" + cataloguePage + (filtered ? "&q=Payments%20%2B%20staging" : "");
         doThrow(outage(databaseOutage)).when(unpublication).confirm(owner, ORG, "env", 7L);
         when(unpublication.preview(owner, ORG, "env")).thenReturn(new EnvironmentUnpublication.Preview("Payments", 8, 3, 1));
 
-        var html = mvc.perform(post(preview + query).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        var html = mvc.perform(post(URI.create(preview + query)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("version", "7"))
                 .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
         assertThat(html).contains(unavailableMessage(databaseOutage), "Sotto Access home")
@@ -408,8 +435,9 @@ class RequestReviewNavigationTest {
 
         var recovery = link(html, "Return to unpublication preview");
         assertThat(recovery).isEqualTo(preview + query);
-        assertThat(page(recovery)).contains("name=\"version\" value=\"8\"",
-                "<dt>Pending requests</dt><dd>3</dd>", "href=\"" + catalogue + query + "\">Cancel</a>");
+        var recovered = page(recovery);
+        assertThat(recovered).contains("name=\"version\" value=\"8\"", "<dt>Pending requests</dt><dd>3</dd>");
+        assertThat(link(recovered, "Cancel")).isEqualTo(catalogue + query);
         verify(unpublication).confirm(owner, ORG, "env", 7L);
         verify(unpublication).preview(owner, ORG, "env");
     }
@@ -440,27 +468,30 @@ class RequestReviewNavigationTest {
     void aStaleUnpublicationConfirmationLinksBackToTheCatalogue(int cataloguePage) throws Exception {
         var owner = signIn("owner");
         var catalogue = "/orgs/" + ORG + "/environments";
-        var preview = catalogue + "/env/unpublish?page=" + cataloguePage;
+        var search = "Payments + staging";
+        var encodedSearch = "q=Payments%20%2B%20staging";
+        var preview = catalogue + "/env/unpublish?page=" + cataloguePage + "&" + encodedSearch;
         var publishedAgain = new EnvironmentCatalogue.Page(
                 List.of(new EnvironmentCatalogue.Environment("env", "Payments")), true, false, true);
         mvc = views(new RequestController(requests, unpublication),
-                CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, publishedAgain)));
+                CatalogueViewFixture.controller(owner, ORG, Map.of(cataloguePage, publishedAgain), search));
         when(unpublication.preview(owner, ORG, "env")).thenReturn(
                 new EnvironmentUnpublication.Preview("Payments", 7, 0, 0),
                 new EnvironmentUnpublication.Preview("Payments", 8, 1, 0));
         doThrow(new AccessRequests.Missing()).when(unpublication).confirm(owner, ORG, "env", 7L);
         assertThat(page(preview)).contains("name=\"version\" value=\"7\"");
 
-        var html = mvc.perform(post(preview).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+        var html = mvc.perform(post(URI.create(preview)).contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("version", "7"))
                 .andExpect(status().isNotFound()).andExpect(flash().attributeCount(0))
                 .andReturn().getResponse().getContentAsString();
         assertThat(html).contains("This page is unavailable.", "Sotto Access home")
-                .doesNotContain("Retry this page", "Confirm unpublication", "Payments");
+                .doesNotContain("Retry this page", "Confirm unpublication", "Unpublish Payments?");
 
         var recovery = link(html, "Return to catalogue");
-        assertThat(recovery).isEqualTo(catalogue + (cataloguePage > 1 ? "?page=" + cataloguePage : ""));
-        assertThat(page(recovery)).contains("href=\"" + preview + "\"");
+        var query = cataloguePage > 1 ? "?page=" + cataloguePage + "&" + encodedSearch : "?" + encodedSearch;
+        assertThat(recovery).isEqualTo(catalogue + query);
+        assertThat(link(page(recovery), "Unpublish")).isEqualTo(catalogue + "/env/unpublish" + query);
         assertThat(page(preview)).contains("name=\"version\" value=\"8\"");
         verify(unpublication).confirm(owner, ORG, "env", 7L);
     }
@@ -953,7 +984,7 @@ class RequestReviewNavigationTest {
     }
 
     private static String link(String html, String label) {
-        var match = Pattern.compile("<a href=\"([^\"]+)\">" + Pattern.quote(label) + "</a>").matcher(html);
+        var match = Pattern.compile("<a href=\"([^\"]+)\"[^>]*>" + Pattern.quote(label) + "</a>").matcher(html);
         assertThat(match.find()).as("link to %s", label).isTrue();
         return HtmlUtils.htmlUnescape(match.group(1));
     }
