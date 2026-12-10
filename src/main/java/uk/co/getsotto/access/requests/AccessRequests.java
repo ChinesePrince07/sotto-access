@@ -80,7 +80,7 @@ class AccessRequests {
     }
 
     Page submit(SottoIdentity actor, String org, String env, String reason) {
-        return intake(actor, org, env, true, reason);
+        return intake(actor, org, env, true, withLfLineBreaks(reason));
     }
 
     private Page intake(SottoIdentity actor, String org, String env, boolean submit, String reason) {
@@ -121,6 +121,11 @@ class AccessRequests {
     private static boolean validShortText(String text) {
         return text == null || (text.codePointCount(0, text.length()) <= 500 && text.codePoints().noneMatch(
                 c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t'));
+    }
+
+    // Browsers submit each textarea line break as CRLF, which would otherwise count as two characters.
+    private static String withLfLineBreaks(String text) {
+        return text == null ? null : text.replace("\r\n", "\n").replace('\r', '\n');
     }
 
     private Open open(Target target) {
@@ -194,8 +199,8 @@ class AccessRequests {
     }
 
     private static String validateDeclineNote(String supplied) {
-        if (supplied == null) return null;
-        String note = supplied.replace("\r\n", "\n").replace('\r', '\n');
+        String note = withLfLineBreaks(supplied);
+        if (note == null) return null;
         if (!validShortText(note)) throw new InvalidDeclineNote();
         return note.isBlank() ? null : note.strip();
     }

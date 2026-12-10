@@ -230,6 +230,16 @@ class AccessRequestsPostgresIT {
     }
 
     @Test
+    void browserLineBreaksCountAsOneCharacterOfTheReason() throws Exception {
+        String firstLine = "x".repeat(498);
+        for (String overlong : new String[]{firstLine + "\r\nxx", firstLine + "\nxx"}) {
+            assertThat(requests.submit(actor, org, "env", overlong).problem()).isNotBlank();
+        }
+        UUID id = requests.submit(actor, org, "env", firstLine + "\r\nx").open().id();
+        assertThat(requests.detail(actor, id).request().reason()).isEqualTo(firstLine + "\nx");
+    }
+
+    @Test
     void onlyAnotherReviewerCanDecideAndOnlyTheRequesterCanWithdraw() throws Exception {
         UUID id = requests.submit(actor, org, "env", "deploy").open().id();
         var reviewer = new SottoIdentity(actor.issuer(), "reviewer");
