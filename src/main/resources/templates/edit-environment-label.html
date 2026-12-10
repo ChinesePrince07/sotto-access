@@ -11,7 +11,7 @@
     <h1>Edit environment label</h1>
     <p>Requests already submitted keep the label they were submitted with.</p>
     <p id="label-error" th:if="${problem}" role="alert" th:text="${problem}"></p>
-    <form method="post" th:action="@{/orgs/{org}/environments/{env}/edit-label(org=${org},env=${environment},page=${page})}"
+    <form method="post" th:action="@{${navigation.path('/orgs/{org}/environments/{env}/edit-label', org, environment)}}"
           class="publication">
         <input type="hidden" name="version" th:value="${version}">
         <label>Member-visible label
@@ -21,7 +21,7 @@
         </label>
         <small id="label-help">Choose a label members can recognise, up to 120 characters.</small>
         <button type="submit">Save label</button>
-        <a th:href="@{/orgs/{org}/environments(org=${org},page=${page})}">Cancel</a>
+        <a th:href="@{${navigation.path('/orgs/{org}/environments', org)}}">Cancel</a>
     </form>
 </main>
 </body>

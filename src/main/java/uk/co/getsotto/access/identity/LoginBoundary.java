@@ -25,7 +25,7 @@ final class LoginBoundary extends OncePerRequestFilter {
     private static final String AWAITING_GRANT_PAGE = "awaitingGrantPage";
     private static final Pattern PAGE_VALUE = Pattern.compile(PAGE_NUMBER);
     private static final Pattern SEARCH_RETURN_PATH = Pattern.compile(
-            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + ")?)");
+            "(?:" + REQUEST_PATH + "|" + ORGANISATION + "environments(?:/" + IDENTIFIER + "(?:/edit-label)?)?)");
     private static final Pattern CATALOGUE_SEARCH_RETURN = Pattern.compile(
             SEARCH_RETURN_PATH.pattern() + "[?](?:page=" + PAGE_NUMBER + "&)?q=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})++");
     private static final Pattern REQUEST_HISTORY = Pattern.compile(REQUEST_PATH);

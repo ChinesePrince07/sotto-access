@@ -314,22 +314,52 @@ class CatalogueViewTest {
     }
 
     @Test
-    void editLabelOpensAFormWithTheCurrentLabelVersionAndCataloguePage() throws Exception {
+    void editLabelOpensAFormWithTheCurrentLabelVersionAndCatalogueSearch() throws Exception {
         var entry = new EnvironmentCatalogue.Environment("staging", "Payments & <staging>");
-        doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2, "");
+        doReturn(new EnvironmentCatalogue.Page(List.of(entry), true, false, true)).when(catalogue).list(owner, ORG, 2, "staging + QA");
         doReturn(new EnvironmentCatalogue.PublishedLabel(entry.label(), 7))
                 .when(catalogue).labelForEdit(owner, ORG, "staging");
 
-        var path = CATALOGUE + "/staging/edit-label?page=2";
-        var listing = mvc.perform(get(CATALOGUE + "?page=2")).andExpect(status().isOk())
+        var query = "?page=2&q=staging%20%2B%20QA";
+        var path = CATALOGUE + "/staging/edit-label" + query;
+        var htmlQuery = query.replace("&", "&amp;");
+        var listing = mvc.perform(get(URI.create(CATALOGUE + query))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        assertThat(listing).contains("href=\"" + path + "\"", ">Edit label</a>");
+        assertThat(listing).contains("href=\"" + CATALOGUE + "/staging/edit-label" + htmlQuery + "\"", ">Edit label</a>");
 
-        var form = mvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        assertThat(form).contains("<h1>Edit environment label</h1>", "action=\"" + path + "\"",
-                "href=\"" + CATALOGUE + "?page=2\">Cancel</a>");
+        var form = mvc.perform(get(URI.create(path))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(form).contains("<h1>Edit environment label</h1>", "action=\"" + CATALOGUE + "/staging/edit-label" + htmlQuery + "\"",
+                "href=\"" + CATALOGUE + htmlQuery + "\">Cancel</a>");
         assertThat(input(form, "label")).contains("value=\"Payments &amp; &lt;staging&gt;\"");
         assertThat(input(form, "version")).contains("type=\"hidden\"", "value=\"7\"");
+    }
+
+    @Test
+    void savedLabelAndNewPublicationKeepTheCatalogueSearch() throws Exception {
+        when(membership.ownsEnvironment("staging")).thenReturn(true);
+        var query = "?page=2&q=staging%20%2B%20QA";
+        var destination = CATALOGUE + "/staging" + query;
+
+        mvc.perform(post(URI.create(CATALOGUE + "/staging/edit-label" + query))
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7").param("label", "Renamed"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", destination));
+        mvc.perform(post(CATALOGUE).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("environment", "staging").param("label", "New environment")
+                        .param("page", "2").param("q", "staging + QA"))
+                .andExpect(status().isSeeOther()).andExpect(header().string("Location", destination));
+    }
+
+    @Test
+    void failedLabelSaveLinksBackToTheFilteredEditor() throws Exception {
+        doThrow(new MetadataUnavailable()).when(catalogue).editLabel(owner, ORG, "staging", 7, "Renamed");
+        var editor = CATALOGUE + "/staging/edit-label";
+        var html = mvc.perform(post(URI.create(editor + "?page=2&q=staging%20%2B%20QA"))
+                        .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7").param("label", "Renamed"))
+                .andExpect(status().isServiceUnavailable()).andReturn().getResponse().getContentAsString();
+
+        assertThat(html).contains("href=\"" + editor + "?page=2&amp;q=staging%20%2B%20QA\">Return to label editor</a>");
     }
 
     @Test
@@ -351,11 +381,12 @@ class CatalogueViewTest {
         doThrow(new EnvironmentCatalogue.StaleEdit(new EnvironmentCatalogue.PublishedLabel("Corrected label", 8)))
                 .when(catalogue).editLabel(owner, ORG, "staging", 7, "Conflicting draft");
 
-        var html = mvc.perform(post(CATALOGUE + "/staging/edit-label?page=2")
+        var html = mvc.perform(post(URI.create(CATALOGUE + "/staging/edit-label?page=2&q=staging%20%2B%20QA"))
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                         .param("version", "7").param("label", "Conflicting draft"))
                 .andExpect(status().isConflict()).andReturn().getResponse().getContentAsString();
-        assertThat(html).contains("The publication changed while you were editing.").doesNotContain("Conflicting draft");
+        assertThat(html).contains("The publication changed while you were editing.",
+                "action=\"" + CATALOGUE + "/staging/edit-label?page=2&amp;q=staging%20%2B%20QA\"").doesNotContain("Conflicting draft");
         assertThat(input(html, "label")).contains("value=\"Corrected label\"").doesNotContain("aria-invalid");
         assertThat(input(html, "version")).contains("value=\"8\"");
     }

@@ -48,7 +48,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {CATALOGUE, ENVIRONMENT, REQUEST})
+    @ValueSource(strings = {CATALOGUE, ENVIRONMENT, EDIT_LABEL, REQUEST})
     void signInKeepsTheCatalogueSearchAndPage(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("q", "Café + staging & QA");
@@ -103,7 +103,7 @@ class LoginBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, UNPUBLICATION, EDIT_LABEL})
+    @ValueSource(strings = {QUEUE, AWAITING_GRANT, NEXT_REVIEW, UNPUBLICATION})
     void ignoresCatalogueSearchOnOtherPages(String path) throws Exception {
         var request = new MockHttpServletRequest("GET", path);
         request.addParameter("q", "staging");
