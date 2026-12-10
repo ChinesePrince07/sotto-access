@@ -22,7 +22,6 @@ import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.View;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import org.springframework.web.servlet.view.RedirectView;
-import org.springframework.web.util.UriComponentsBuilder;
 import uk.co.getsotto.access.environments.CatalogueNavigation;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
@@ -65,46 +64,46 @@ class RequestController {
 
     @GetMapping(UNPUBLISH)
     ModelAndView previewUnpublication(@PathVariable String org, @PathVariable String environment,
-            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor) {
+            @RequestParam(defaultValue = "1") int page, @RequestParam(name = "q", defaultValue = "") String search,
+            @AuthenticationPrincipal SottoIdentity actor) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         try {
             return new ModelAndView("unpublish-environment", Map.of(
                     "preview", unpublication.preview(actor, org, environment),
-                    "org", org, "environment", environment, "page", page));
+                    "org", org, "environment", environment, "navigation", new CatalogueNavigation(page, search)));
         } catch (AccessRequests.Missing failure) {
-            return missingUnpublication(org, page);
+            return missingUnpublication(org, CatalogueNavigation.from(page, search));
         }
     }
 
     @PostMapping(path = UNPUBLISH, consumes = "application/x-www-form-urlencoded")
     ModelAndView unpublish(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
-            @RequestParam(defaultValue = "1") int page, @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
+            @RequestParam(defaultValue = "1") int page, @RequestParam(name = "q", defaultValue = "") String search,
+            @AuthenticationPrincipal SottoIdentity actor, RedirectAttributes redirect) {
         if (page < 1) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         try {
             unpublication.confirm(actor, org, environment, version);
         } catch (AccessRequests.Missing failure) {
-            return missingUnpublication(org, page);
+            return missingUnpublication(org, CatalogueNavigation.from(page, search));
         } catch (MetadataUnavailable | DataAccessResourceFailureException failure) {
-            var preview = UriComponentsBuilder.fromPath(UNPUBLISH).queryParam("page", page)
-                    .encode().buildAndExpand(org, environment).toUriString();
+            var preview = new CatalogueNavigation(page, search).path(UNPUBLISH, org, environment);
             return new ModelAndView("catalogue-message", Map.of(
                     "heading", "Unpublish environment",
                     "message", unavailableMessage(failure),
                     "returnPath", preview,
                     "returnLabel", "Return to unpublication preview"), HttpStatus.SERVICE_UNAVAILABLE);
         }
-        if (page > 1) redirect.addAttribute("page", page);
         redirect.addFlashAttribute("unpublished", true);
-        var catalogue = new RedirectView("/orgs/" + org + "/environments", true);
+        var catalogue = new RedirectView(CatalogueNavigation.from(page, search).path(CATALOGUE, org), true);
         catalogue.setStatusCode(HttpStatus.SEE_OTHER);
         return new ModelAndView(catalogue);
     }
 
-    private ModelAndView missingUnpublication(String org, int page) {
+    private ModelAndView missingUnpublication(String org, CatalogueNavigation navigation) {
         return new ModelAndView("catalogue-message", Map.of(
                 "heading", "Unpublish environment",
                 "message", PAGE_UNAVAILABLE), HttpStatus.NOT_FOUND)
-                .addAllObjects(returnToCatalogue(org, CatalogueNavigation.from(page, "")));
+                .addAllObjects(returnToCatalogue(org, navigation));
     }
 
     @PostMapping(path = ENVIRONMENT + "/requests", consumes = "application/x-www-form-urlencoded")
