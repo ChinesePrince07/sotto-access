@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.util.UriComponentsBuilder;
 import uk.co.getsotto.access.identity.SottoIdentity;
 import uk.co.getsotto.access.organisations.OrganisationConnections.MetadataUnavailable;
 import uk.co.getsotto.access.sotto.SottoClient.Failure;
@@ -50,42 +49,45 @@ class CatalogueController {
 
     @GetMapping(EDIT_LABEL)
     String labelForm(@PathVariable String org, @PathVariable String environment, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(name = "q", defaultValue = "") String query,
             @AuthenticationPrincipal SottoIdentity actor, Model model) throws Failure {
         EnvironmentCatalogue.validatePage(page);
+        var navigation = CatalogueNavigation.from(page, query);
         var current = catalogue.labelForEdit(actor, org, environment);
-        return labelForm(org, environment, page, current.label(), current.version(), model);
+        return labelForm(org, environment, navigation, current.label(), current.version(), model);
     }
 
     @PostMapping(path = EDIT_LABEL, consumes = "application/x-www-form-urlencoded")
     String editLabel(@PathVariable String org, @PathVariable String environment, @RequestParam long version,
             @RequestParam String label, @RequestParam(defaultValue = "1") int page,
+            @RequestParam(name = "q", defaultValue = "") String query,
             @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) {
         EnvironmentCatalogue.validatePage(page);
+        var navigation = CatalogueNavigation.from(page, query);
         try {
             catalogue.editLabel(actor, org, environment, version, label);
         } catch (EnvironmentCatalogue.InvalidInput invalid) {
             response.setStatus(400);
             model.addAttribute("problem", invalid.getMessage());
             model.addAttribute("invalidLabel", true);
-            return labelForm(org, environment, page, label, version, model);
+            return labelForm(org, environment, navigation, label, version, model);
         } catch (EnvironmentCatalogue.StaleEdit stale) {
             response.setStatus(409);
             model.addAttribute("problem", "The publication changed while you were editing. Check the current label before saving again.");
-            return labelForm(org, environment, page, stale.current.label(), stale.current.version(), model);
+            return labelForm(org, environment, navigation, stale.current.label(), stale.current.version(), model);
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
-            var destination = UriComponentsBuilder.fromPath(CATALOGUE + EDIT_LABEL);
-            if (page > 1) destination.queryParam("page", page);
-            model.addAttribute("returnPath", destination.encode().buildAndExpand(org, environment).toUriString());
+            model.addAttribute("returnPath", navigation.path(CATALOGUE + EDIT_LABEL, org, environment));
             model.addAttribute("returnLabel", "Return to label editor");
             return unavailableError(response, model, failure);
         }
-        return showEnvironment(org, environment, page, response);
+        return showEnvironment(org, environment, navigation, response);
     }
 
-    private String labelForm(String org, String environment, int page, String label, long version, Model model) {
+    private String labelForm(String org, String environment, CatalogueNavigation navigation,
+            String label, long version, Model model) {
         model.addAttribute("org", org);
         model.addAttribute("environment", environment);
-        model.addAttribute("page", page);
+        model.addAttribute("navigation", navigation);
         model.addAttribute("label", label);
         model.addAttribute("version", version);
         return "edit-environment-label";
@@ -127,13 +129,13 @@ class CatalogueController {
             response.setStatus(problem instanceof EnvironmentCatalogue.AlreadyPublished ? 409 : 400);
             return view;
         }
-        return showEnvironment(org, environmentId, page, response);
+        return showEnvironment(org, environmentId, CatalogueNavigation.from(page, query), response);
     }
 
-    private static String showEnvironment(String org, String environment, int page, HttpServletResponse response) {
-        var destination = "/orgs/" + org + "/environments/" + environment;
+    private static String showEnvironment(String org, String environment, CatalogueNavigation navigation,
+            HttpServletResponse response) {
         response.setStatus(303);
-        response.setHeader("Location", page > 1 ? destination + "?page=" + page : destination);
+        response.setHeader("Location", navigation.path(CATALOGUE + "/{environment}", org, environment));
         return null;
     }
 

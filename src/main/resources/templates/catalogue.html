@@ -27,7 +27,7 @@
             <a th:href="@{${navigation.path('/orgs/{org}/environments/{id}', org, entry.id)}}"
                th:text="${entry.label}"></a>
             <a th:if="${catalogue.canPublish}"
-               th:href="@{/orgs/{org}/environments/{id}/edit-label(org=${org},id=${entry.id},page=${page})}"
+               th:href="@{${navigation.path('/orgs/{org}/environments/{id}/edit-label', org, entry.id)}}"
                th:aria-label="|Edit label for ${entry.label}|">Edit label</a>
             <a th:if="${catalogue.canPublish}"
                th:href="@{/orgs/{org}/environments/{id}/unpublish(org=${org},id=${entry.id},page=${page})}"
