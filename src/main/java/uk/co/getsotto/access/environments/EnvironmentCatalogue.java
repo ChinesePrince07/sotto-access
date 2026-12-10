@@ -195,10 +195,14 @@ public class EnvironmentCatalogue {
 
     private static String validateLabel(String supplied) {
         String label = supplied == null ? "" : supplied.strip();
+        String requirement = "Enter a display label of 1 to 120 characters on one line.";
         if (label.isEmpty() || label.codePoints().allMatch(Character::isSpaceChar)
-                || label.codePointCount(0, label.length()) > 120
                 || supplied.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029)) {
-            throw new InvalidInput(Input.LABEL, "Enter a display label of 1 to 120 characters on one line.");
+            throw new InvalidInput(Input.LABEL, requirement);
+        }
+        int excess = label.codePointCount(0, label.length()) - 120;
+        if (excess > 0) {
+            throw new InvalidInput(Input.LABEL, "%s Remove %d character%s.".formatted(requirement, excess, excess == 1 ? "" : "s"));
         }
         return label;
     }
