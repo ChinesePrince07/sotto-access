@@ -17,6 +17,15 @@ export SPRING_DATASOURCE_PASSWORD=local-access
 ./mvnw spring-boot:run
 ```
 
+The local database listens on `127.0.0.1:55432` by default. If that port is in
+use, replace the database startup and datasource URL lines above with these.
+
+```sh
+export ACCESS_DB_HOST_PORT=55433
+docker compose up --wait postgres
+export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:55433/sotto_access
+```
+
 On Windows, use `.\mvnw.cmd` in place of `./mvnw` and PowerShell's `$env:NAME = 'value'` syntax for the variables. Open [the local application](http://localhost:8080/) or check its health from another terminal.
 
 ```sh
