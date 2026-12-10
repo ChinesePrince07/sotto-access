@@ -132,9 +132,9 @@ class RequestReviewNavigationTest {
     @Test
     void continuingUsesTheOldestRequestStillPendingAtTheTimeOfTheClick() throws Exception {
         var reviewer = signIn("reviewer");
-        var alreadyHandled = new AccessRequests.QueueEntry(UUID.randomUUID(), "Billing", "alex", Instant.EPOCH);
-        var next = new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH.plusSeconds(1));
-        var later = new AccessRequests.QueueEntry(UUID.randomUUID(), "Releases", "lee", Instant.EPOCH.plusSeconds(2));
+        var alreadyHandled = new AccessRequests.QueueEntry(UUID.randomUUID(), "Billing", "alex", Instant.EPOCH, null);
+        var next = new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH.plusSeconds(1), null);
+        var later = new AccessRequests.QueueEntry(UUID.randomUUID(), "Releases", "lee", Instant.EPOCH.plusSeconds(2), null);
         when(requests.detail(reviewer, id)).thenReturn(detail("Payments", "Declined", false));
         when(requests.queue(reviewer, ORG, 1))
                 .thenReturn(new AccessRequests.QueuePage(List.of(alreadyHandled, next, later), false, true));
@@ -158,7 +158,7 @@ class RequestReviewNavigationTest {
     void continuingReturnsToTheQueueWhenThereIsNothingToReview(boolean reviewAllowed) throws Exception {
         var reviewer = signIn("reviewer");
         var entries = reviewAllowed ? List.<AccessRequests.QueueEntry>of()
-                : List.of(new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH));
+                : List.of(new AccessRequests.QueueEntry(UUID.randomUUID(), "Reporting", "sam", Instant.EPOCH, null));
         var queue = new AccessRequests.QueuePage(entries, false, reviewAllowed);
         when(requests.queue(reviewer, ORG, 1)).thenReturn(queue);
 
@@ -495,12 +495,22 @@ class RequestReviewNavigationTest {
     void populatedReviewQueuesRenderUtcWithAnOptionalLocalTimeControl(String path) throws Exception {
         var reviewer = signIn("reviewer");
         var submitted = Instant.parse("2026-12-09T00:15:00.123456Z");
-        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", submitted);
+        var approved = Instant.parse("2026-12-10T16:30:00Z");
+        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", submitted,
+                path.equals(AWAITING_GRANT) ? approved : null);
         var queuePage = new AccessRequests.QueuePage(List.of(entry), false, true);
         when(requests.queue(reviewer, ORG, 1)).thenReturn(queuePage);
         when(requests.awaitingGrant(reviewer, ORG, 1)).thenReturn(queuePage);
 
-        assertThat(page(path)).contains(
+        var rendered = page(path);
+        if (path.equals(AWAITING_GRANT)) {
+            assertThat(rendered).contains(
+                    "Submitted <time datetime=\"" + submitted + "\">9 Dec 2026, 00:15 UTC</time>",
+                    "Approved <time datetime=\"" + approved + "\">10 Dec 2026, 16:30 UTC</time>");
+        } else {
+            assertThat(rendered).doesNotContain("Submitted <time", "Approved <time");
+        }
+        assertThat(rendered).contains(
                 "<time datetime=\"" + submitted + "\">9 Dec 2026, 00:15 UTC</time>",
                 "src=\"/js/request-history-time.js\"", "<label id=\"request-time-zone\" hidden>",
                 "<input type=\"checkbox\" autocomplete=\"off\"> Show local time");
@@ -510,7 +520,7 @@ class RequestReviewNavigationTest {
     @ValueSource(ints = {1, 2})
     void awaitingGrantHistoryReturnsToThePageItCameFrom(int grantPage) throws Exception {
         var reviewer = signIn("reviewer");
-        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", Instant.EPOCH);
+        var entry = new AccessRequests.QueueEntry(id, "Payments", "member-alex", Instant.EPOCH, null);
         when(requests.awaitingGrant(reviewer, ORG, grantPage))
                 .thenReturn(new AccessRequests.QueuePage(List.of(entry), true, false));
         when(requests.detail(reviewer, id)).thenReturn(
@@ -578,8 +588,8 @@ class RequestReviewNavigationTest {
         var reviewer = signIn("reviewer");
         var otherId = UUID.randomUUID();
         var entries = List.of(
-                new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH),
-                new AccessRequests.QueueEntry(otherId, "Staging", "member-sam", Instant.EPOCH));
+                new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH, null),
+                new AccessRequests.QueueEntry(otherId, "Staging", "member-sam", Instant.EPOCH, null));
         when(requests.queue(reviewer, ORG, queuePage)).thenReturn(new AccessRequests.QueuePage(entries, false, true));
         var pageQuery = queuePage > 1 ? "?page=" + queuePage : "";
 
