@@ -266,6 +266,7 @@ class RequestController {
             case QUEUE, NEXT_REVIEW -> "Review queue";
             case AWAITING_GRANT -> "Awaiting grant";
             case HISTORY, ACTIONS -> "Request history";
+            case UNPUBLISH -> "Unpublish environment";
             default -> "Requestable environments";
         };
         response.setStatus(status);
