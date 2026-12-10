@@ -628,6 +628,41 @@ class RequestReviewNavigationTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "/orgs/test-org/reviews, 2, true",
+            "/orgs/test-org/reviews, 2, false",
+            "/orgs/test-org/reviews/awaiting-grant, 2, true",
+            "/orgs/test-org/reviews/awaiting-grant, 2, false",
+            "/orgs/test-org/reviews, 1, true"
+    })
+    void queueNavigationNamesTheCurrentPageWhenThereIsMoreThanOnePage(String path, int queuePage, boolean hasNext) throws Exception {
+        var reviewer = signIn("reviewer");
+        var entries = List.of(new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH, Instant.EPOCH));
+        var pageOfRequests = new AccessRequests.QueuePage(entries, hasNext, true);
+        when(requests.queue(reviewer, ORG, queuePage)).thenReturn(pageOfRequests);
+        when(requests.awaitingGrant(reviewer, ORG, queuePage)).thenReturn(pageOfRequests);
+
+        var navigation = Pattern.compile("<nav aria-label=\"Review queue pages\">(.*?)</nav>", Pattern.DOTALL)
+                .matcher(page(path + (queuePage > 1 ? "?page=" + queuePage : "")));
+        assertThat(navigation.find()).as("page navigation").isTrue();
+        assertThat(navigation.group(1)).contains("<span>Page " + queuePage + "</span>");
+        assertThat(navigation.group(1).contains("Previous page")).isEqualTo(queuePage > 1);
+        assertThat(navigation.group(1).contains("Next page")).isEqualTo(hasNext);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/orgs/test-org/reviews", "/orgs/test-org/reviews/awaiting-grant"})
+    void aQueueThatFitsOnOnePageKeepsItsCompactLayout(String path) throws Exception {
+        var reviewer = signIn("reviewer");
+        var entries = List.of(new AccessRequests.QueueEntry(id, "Staging", "member-alex", Instant.EPOCH, Instant.EPOCH));
+        var onlyPage = new AccessRequests.QueuePage(entries, false, true);
+        when(requests.queue(reviewer, ORG, 1)).thenReturn(onlyPage);
+        when(requests.awaitingGrant(reviewer, ORG, 1)).thenReturn(onlyPage);
+
+        assertThat(page(path)).doesNotContain("Review queue pages", "Page 1");
+    }
+
+    @ParameterizedTest
     @ValueSource(ints = {1, 2, 6})
     void reviewQueueLinksIdentifyTheRequesterWhenEnvironmentLabelsMatch(int queuePage) throws Exception {
         var reviewer = signIn("reviewer");
