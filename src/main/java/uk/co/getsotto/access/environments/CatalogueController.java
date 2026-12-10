@@ -50,11 +50,15 @@ class CatalogueController {
     @GetMapping(EDIT_LABEL)
     String labelForm(@PathVariable String org, @PathVariable String environment, @RequestParam(defaultValue = "1") int page,
             @RequestParam(name = "q", defaultValue = "") String query,
-            @AuthenticationPrincipal SottoIdentity actor, Model model) throws Failure {
+            @AuthenticationPrincipal SottoIdentity actor, Model model, HttpServletResponse response) throws Failure {
         EnvironmentCatalogue.validatePage(page);
         var navigation = CatalogueNavigation.from(page, query);
-        var current = catalogue.labelForEdit(actor, org, environment);
-        return labelForm(org, environment, navigation, current.label(), current.version(), model);
+        try {
+            var current = catalogue.labelForEdit(actor, org, environment);
+            return labelForm(org, environment, navigation, current.label(), current.version(), model);
+        } catch (EnvironmentCatalogue.Missing missing) {
+            return missingLabelEditor(org, navigation, response, model);
+        }
     }
 
     @PostMapping(path = EDIT_LABEL, consumes = "application/x-www-form-urlencoded")
@@ -75,6 +79,8 @@ class CatalogueController {
             response.setStatus(409);
             model.addAttribute("problem", "The publication changed while you were editing. Check the current label before saving again.");
             return labelForm(org, environment, navigation, stale.current.label(), stale.current.version(), model);
+        } catch (EnvironmentCatalogue.Missing missing) {
+            return missingLabelEditor(org, navigation, response, model);
         } catch (Failure | MetadataUnavailable | DataAccessResourceFailureException failure) {
             model.addAttribute("returnPath", navigation.path(CATALOGUE + EDIT_LABEL, org, environment));
             model.addAttribute("returnLabel", "Return to label editor");
@@ -91,6 +97,12 @@ class CatalogueController {
         model.addAttribute("label", label);
         model.addAttribute("version", version);
         return "edit-environment-label";
+    }
+
+    private String missingLabelEditor(String org, CatalogueNavigation navigation, HttpServletResponse response, Model model) {
+        model.addAttribute("returnPath", navigation.path(CATALOGUE, org));
+        model.addAttribute("returnLabel", "Return to catalogue");
+        return error(response, model, 404, "This environment label is unavailable.");
     }
 
     @PostMapping(consumes = "application/x-www-form-urlencoded")
@@ -148,11 +160,6 @@ class CatalogueController {
     @ExceptionHandler(AccessDeniedException.class)
     String forbidden(HttpServletResponse response, Model model) {
         return error(response, model, 403, "You do not have access to this action or environment.");
-    }
-
-    @ExceptionHandler(EnvironmentCatalogue.Missing.class)
-    String missing(HttpServletResponse response, Model model) {
-        return error(response, model, 404, "This environment is not available for requests.");
     }
 
     @ExceptionHandler(EnvironmentCatalogue.InvalidInput.class)

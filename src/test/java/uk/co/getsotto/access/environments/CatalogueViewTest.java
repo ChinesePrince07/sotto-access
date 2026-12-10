@@ -350,6 +350,33 @@ class CatalogueViewTest {
                 .andExpect(status().isSeeOther()).andExpect(header().string("Location", destination));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unavailableLabelEditorReturnsToTheFilteredCatalogue(boolean saving) throws Exception {
+        var search = "staging + QA";
+        var entries = List.of(new EnvironmentCatalogue.Environment("reporting", "Reporting staging + QA"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, false, true)).when(catalogue).list(owner, ORG, 2, search);
+        doThrow(new EnvironmentCatalogue.Missing()).when(catalogue).labelForEdit(owner, ORG, "staging");
+        doThrow(new EnvironmentCatalogue.Missing()).when(catalogue).editLabel(owner, ORG, "staging", 7, "Unsaved label");
+        var query = "?page=2&q=staging%20%2B%20QA";
+        var editor = URI.create(CATALOGUE + "/staging/edit-label" + query);
+        var request = saving
+                ? post(editor).contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .param("version", "7").param("label", "Unsaved label")
+                : get(editor);
+
+        var error = mvc.perform(request).andExpect(status().isNotFound())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(error).doesNotContain("Save label", "Unsaved label");
+        var link = Pattern.compile("<a href=\"([^\"]+)\">Return to catalogue</a>").matcher(error);
+        assertThat(link.find()).as("return to catalogue link").isTrue();
+        var destination = link.group(1).replace("&amp;", "&");
+        assertThat(destination).isEqualTo(CATALOGUE + query);
+        var returned = mvc.perform(get(URI.create(destination))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(returned).contains("value=\"staging + QA\"", "<span>Page 2</span>", ">Reporting staging + QA</a>");
+    }
+
     @Test
     void failedLabelSaveLinksBackToTheFilteredEditor() throws Exception {
         doThrow(new MetadataUnavailable()).when(catalogue).editLabel(owner, ORG, "staging", 7, "Renamed");
