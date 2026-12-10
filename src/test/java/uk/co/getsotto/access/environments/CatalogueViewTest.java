@@ -85,6 +85,27 @@ class CatalogueViewTest {
     }
 
     @Test
+    void publisherActionsIdentifyEnvironmentsWithTheSameLabel() throws Exception {
+        var entries = List.of(new EnvironmentCatalogue.Environment("payments-live", "Payments"),
+                new EnvironmentCatalogue.Environment("payments-test", "Payments"));
+        doReturn(new EnvironmentCatalogue.Page(entries, true, false, true))
+                .when(catalogue).list(owner, ORG, 1, "");
+
+        var html = mvc.perform(get(CATALOGUE)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        for (var entry : entries) {
+            var path = Pattern.quote(CATALOGUE + "/" + entry.id());
+            var name = Pattern.quote("Payments (" + entry.id() + ")");
+            assertThat(html)
+                    .containsPattern("<a href=\"" + path + "/edit-label\"\\s+aria-label=\"Edit label for "
+                            + name + "\">Edit label</a>")
+                    .containsPattern("<a href=\"" + path + "/unpublish\"\\s+aria-label=\"Unpublish "
+                            + name + "\">Unpublish</a>");
+        }
+    }
+
+    @Test
     void anUnavailableCatalogueOffersToRetryTheRead() throws Exception {
         doThrow(new MetadataUnavailable()).when(catalogue).list(owner, ORG, 2, "");
 
