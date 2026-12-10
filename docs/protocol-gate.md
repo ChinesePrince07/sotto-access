@@ -193,7 +193,7 @@ done
 
 | Check | Evidence |
 | --- | --- |
-| Fresh install and upgrade | The candidate starts on an empty database. A second run starts on schema 8 and upgrades to 9. Both replace the first container with the candidate using the same database and keyring. |
+| Fresh install and upgrade | The candidate starts on an empty database and reaches schema 10. A second run starts on schema 8 and upgrades to schema 10. Both replace the first container with the candidate using the same database and keyring. |
 | Requests and review | A member submits, an admin without the key reviews and the environment creator grants. Pending, approved and declined history survive replacement. The worker distinguishes a grant after approval from a grant before review. An owner of another connected organisation cannot read the private request. |
 | Lifecycle and isolation | The connections, catalogue, purge and restore modes exercise interrupted rotation, disconnect, unavailable status, retention and guarded recovery. The default Maven suite checks restricted database privileges. |
 | Published upstream | With GitHub CLI access, cosign, jq and Docker Buildx installed, run `scripts/verify-sotto-release`. It checks the stable Sotto release, tag revision, signed schema bytes and both Linux architectures for the server and web images. Keep the two returned digests with the Access image digest. |
