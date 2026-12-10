@@ -18,6 +18,9 @@ import static uk.co.getsotto.protocolgate.ConnectedFixture.*;
 import static uk.co.getsotto.protocolgate.PackagedAccessFixture.*;
 
 class PackagedReleaseIT {
+    private static final int BASELINE_SCHEMA = 8;
+    private static final int CANDIDATE_SCHEMA = 10;
+
     @ParameterizedTest
     @ValueSource(strings = {"sotto.release.image", "sotto.release.previous"})
     void servesRequestsAcrossFreshInstallAndUpgrade(String initialImage, @TempDir Path temp) throws Exception {
@@ -45,7 +48,7 @@ class PackagedReleaseIT {
             try (var app = image(initialImage, network, hosts, keys); var ownerWeb = browser(); var memberWeb = browser(); var reviewerWeb = browser()) {
                 app.start();
                 waitForAccess(api);
-                assertSchema(pg, initialImage.equals("sotto.release.previous") ? 8 : 9);
+                assertSchema(pg, initialImage.equals("sotto.release.previous") ? BASELINE_SCHEMA : CANDIDATE_SCHEMA);
                 connect(ownerWeb, handoff(api, owner, org, "enable"));
                 connect(ownerWeb, handoff(api, outsider, otherOrg, "enable"));
                 String publisherToken = csrf(signInAt(ownerWeb, owner, catalogue).body());
@@ -64,7 +67,7 @@ class PackagedReleaseIT {
             try (var app = image("sotto.release.image", network, hosts, keys); var memberWeb = browser(); var otherWeb = browser()) {
                 app.start();
                 waitForAccess(api);
-                assertSchema(pg, 9);
+                assertSchema(pg, CANDIDATE_SCHEMA);
                 assertThat(signInAt(memberWeb, member, approved).body()).contains("Approved", "Payments staging", reviewer.identity().userId());
                 assertThat(request(memberWeb, declined, null).body()).contains("<dd>Declined</dd>", reviewer.identity().userId());
                 assertThat(request(memberWeb, pending, null).body()).contains("<dd>Pending</dd>");
